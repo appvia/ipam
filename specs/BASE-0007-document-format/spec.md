@@ -147,6 +147,12 @@ As a library caller or storage operator, I want a document with an unsupported v
 - **AC-39**: **Given** a stored pool or allocation has valid JSON metadata outside the caller-write limits in BASE-0005 input-validation AC-33 and AC-34, **When** the corresponding record is read, **Then** the description and label entries are retained and are not rejected for exceeding those write limits.
   - Evidence: `metadata_test.go` `TestMetadataLimitsDoNotAffectReads` (`GetPool`, `ListPools`, `GetAllocation` and `ListAllocations`).
 
+- **AC-40**: **Given** a store written by the previous release, **When** the operator runs `ipam migrate allocations` as defined in [ADR-0001](decisions/ADR-0001-allocations-storage-migration.md), **Then** every pool and its allocation state remain readable and writable, new allocation-state writes use `allocations/<pool-id>.json`, and a store holding both keys for a pool is refused without any write.
+  - Evidence: UNTESTED until appvia/ipam#109 implements the migration (runtime contract in ADR-0001).
+
+- **AC-41**: **Given** a migrated store, **When** doctor or backend inspection runs, **Then** it reads and probes `allocations/<pool-id>.json`, and the repository's docs and tests use the allocations name; `reservations/` appears only as migration input, legacy fixtures or compatibility notes.
+  - Evidence: UNTESTED until appvia/ipam#110 updates doctor, docs and tests.
+
 ## Non-functional requirements *(mandatory)*
 
 - **NFR-1**: The current codec supports 2 numeric schema versions, 1 and 2. The allocation-storage migration reserves schema version 3 for the new `allocations` kind; runtime support arrives only with the coordinated migration release. Current source: `internal/document/types.go` `SchemaVersionV1` and `SchemaVersionV2`; `internal/document/codec.go` `validateEnvelope`.
