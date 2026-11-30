@@ -102,9 +102,52 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 conflict, 5 pool exhausted,
 
 		return &usageError{msg: err.Error()}
 	})
-	root.AddCommand(c.poolCommand(), c.allocCommand(), c.doctorCommand(), c.versionCommand())
+	root.AddCommand(c.poolCommand(), c.allocCommand(), c.migrateCommand(), c.doctorCommand(), c.versionCommand())
 
 	return root
+}
+
+func (c *cli) migrateCommand() *cobra.Command {
+	migrate := &cobra.Command{Use: "migrate", Short: "Run explicit storage migrations", RunE: groupRun}
+	migrate.AddCommand(c.migrateAllocationsCommand())
+
+	return migrate
+}
+
+func (c *cli) migrateAllocationsCommand() *cobra.Command {
+	var confirmed bool
+
+	cmd := &cobra.Command{
+		Use:   "allocations --confirm-no-legacy-writers",
+		Short: "Migrate reservations allocation state to allocations schema version 3",
+		Long: `Move each pool's allocation state to allocations/<pool-id>.json with schema version 3.
+
+Stop every workload that can contain a pre-bridge ipam client before running
+this command. It is idempotent and safe to rerun after a partial migration.`,
+		Args: cobra.NoArgs,
+		RunE: c.leaf(func(cmd *cobra.Command, _ []string) error {
+			if !confirmed {
+				return usagef("migration requires --confirm-no-legacy-writers")
+			}
+
+			client, err := c.client(cmd)
+			if err != nil {
+				return err
+			}
+
+			report, migrateErr := client.MigrateAllocations(cmd.Context())
+			if outputErr := c.printMigrationReport(report); outputErr != nil {
+				return errors.Join(migrateErr, outputErr)
+			}
+
+			return migrateErr
+		}),
+	}
+
+	cmd.Flags().BoolVar(&confirmed, "confirm-no-legacy-writers", false,
+		"confirm all non-bridge legacy writers are stopped")
+
+	return cmd
 }
 
 func groupRun(cmd *cobra.Command, args []string) error {

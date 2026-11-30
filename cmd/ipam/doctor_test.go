@@ -844,7 +844,8 @@ func TestDoctorConsentRetainsExistingProbe(t *testing.T) {
 
 				if wantCode == exitOK {
 					wantCalls := []string{"list pools/", "get pools/p.json", "inspect", "get reservations/p.json",
-						"put reservations/p.json " + string(probeVersion), "get pools/p.json", "get reservations/p.json"}
+						"put reservations/p.json " + string(probeVersion), "get pools/p.json", "get reservations/p.json",
+						"get allocations/p.json"}
 					if !slices.Equal(store.calls, wantCalls) {
 						t.Fatalf("probe/read order = %q, want %q", store.calls, wantCalls)
 					}

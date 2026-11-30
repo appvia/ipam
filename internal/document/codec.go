@@ -27,6 +27,12 @@ type reservationsV2 struct {
 	Released map[string]string `json:"released"`
 }
 
+type allocationsV3 struct {
+	Allocations
+	Cooldown *Cooldown         `json:"cooldown"`
+	Released map[string]string `json:"released"`
+}
+
 // EncodePool serializes one pool document, v1 or v2 by SchemaVersion, with stable indentation.
 func EncodePool(pool Pool) ([]byte, error) {
 	if err := validateEnvelope(pool.SchemaVersion, pool.Kind, pool.PoolID, poolKind, pool.PoolID); err != nil {
@@ -165,6 +171,71 @@ func DecodeReservations(data []byte, expectedPoolID string) (Reservations, error
 	return reservations, nil
 }
 
+// EncodeAllocations serializes one version 3 allocations document.
+func EncodeAllocations(allocations Allocations) ([]byte, error) {
+	if allocations.SchemaVersion != SchemaVersionV3 {
+		return nil, fmt.Errorf("schema_version %d: %w", allocations.SchemaVersion, ErrUnsupportedSchema)
+	}
+
+	if err := validateEnvelope(
+		allocations.SchemaVersion,
+		allocations.Kind,
+		allocations.PoolID,
+		allocationsKind,
+		allocations.PoolID,
+	); err != nil {
+		return nil, err
+	}
+
+	if allocations.Allocations == nil {
+		return nil, fmt.Errorf("allocations allocations must be an object: %w", ErrInvalidDocument)
+	}
+
+	if allocations.Released == nil {
+		return nil, fmt.Errorf("v3 allocations released must be an object: %w", ErrInvalidDocument)
+	}
+
+	allocations.Allocations = normalizedAllocationLabels(allocations.Allocations)
+
+	return encode(allocationsV3{
+		Allocations: allocations,
+		Cooldown:    allocations.Cooldown,
+		Released:    allocations.Released,
+	})
+}
+
+// DecodeAllocations parses one version 3 allocations document and checks its storage key.
+func DecodeAllocations(data []byte, expectedPoolID string) (Allocations, error) {
+	version, _, err := decodeEnvelope(data, expectedPoolID, allocationsKind)
+	if err != nil {
+		return Allocations{}, err
+	}
+
+	if version != SchemaVersionV3 {
+		return Allocations{}, fmt.Errorf("schema_version %d: %w", version, ErrUnsupportedSchema)
+	}
+
+	var wire allocationsV3
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return Allocations{}, fmt.Errorf("decode allocations: %w: %w", err, ErrInvalidDocument)
+	}
+
+	if wire.Allocations.Allocations == nil {
+		return Allocations{}, fmt.Errorf("allocations allocations must be an object: %w", ErrInvalidDocument)
+	}
+
+	if wire.Released == nil {
+		return Allocations{}, fmt.Errorf("v3 allocations released must be an object: %w", ErrInvalidDocument)
+	}
+
+	allocations := wire.Allocations
+	allocations.Cooldown = wire.Cooldown
+	allocations.Released = wire.Released
+	allocations.Allocations = normalizedAllocationLabels(allocations.Allocations)
+
+	return allocations, nil
+}
+
 // decodeEnvelope validates the envelope and returns the schema version and the
 // top-level keys present in the document.
 func decodeEnvelope(data []byte, expectedPoolID, expectedKind string) (int, map[string]json.RawMessage, error) {
@@ -200,7 +271,12 @@ func rejectKeys(version int, keys map[string]json.RawMessage, names ...string) e
 }
 
 func validateEnvelope(schemaVersion int, kind, poolID, expectedKind, expectedPoolID string) error {
-	if schemaVersion != SchemaVersionV1 && schemaVersion != SchemaVersionV2 {
+	validVersion := schemaVersion == SchemaVersionV1 || schemaVersion == SchemaVersionV2
+	if expectedKind == allocationsKind {
+		validVersion = schemaVersion == SchemaVersionV3
+	}
+
+	if !validVersion {
 		return fmt.Errorf("schema_version %d: %w", schemaVersion, ErrUnsupportedSchema)
 	}
 

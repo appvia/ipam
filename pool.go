@@ -19,6 +19,7 @@ import (
 const (
 	poolsPrefix        = "pools/"
 	reservationsPrefix = "reservations/"
+	allocationsPrefix  = "allocations/"
 	documentSuffix     = ".json"
 )
 
@@ -38,6 +39,7 @@ type PoolSpec struct {
 
 func poolKey(poolID string) string         { return poolsPrefix + poolID + documentSuffix }
 func reservationsKey(poolID string) string { return reservationsPrefix + poolID + documentSuffix }
+func allocationsKey(poolID string) string  { return allocationsPrefix + poolID + documentSuffix }
 
 // CreatePool creates a root pool or carves a child pool from its parent.
 //
@@ -209,24 +211,31 @@ func (client *Client) createPoolAttempt(
 
 	canonical, err := canonicalPool(pool)
 	if err == nil {
-		locked, err = lock.LockContextOptimistically(ctx)
+		migrated, migrationErr := client.allocationStateMode(ctx, spec.ParentPool)
+		if migrationErr != nil {
+			err = migrationErr
+		}
+
 		if err == nil {
-			var outcome createOutcome
+			locked, err = lock.LockContextOptimistically(ctx)
+			if err == nil {
+				var outcome createOutcome
 
-			outcome, publicationPossible, err = client.publishPool(
-				ctx, poolDocument{Pool: canonical, Incarnation: incarnation},
-			)
+				outcome, publicationPossible, err = client.publishPool(
+					ctx, poolDocument{Pool: canonical, Incarnation: incarnation}, migrated,
+				)
 
-			if locked {
-				lock.Unlock()
-			}
+				if locked {
+					lock.Unlock()
+				}
 
-			if outcome == createFinished && err == nil {
-				return canonical, createFinished, nil
-			}
+				if outcome == createFinished && err == nil {
+					return canonical, createFinished, nil
+				}
 
-			if outcome != createFinished {
-				return Pool{}, outcome, client.releaseOwnCarveOut(ctx, pool.Parent, publicationPossible, err)
+				if outcome != createFinished {
+					return Pool{}, outcome, client.releaseOwnCarveOut(ctx, pool.Parent, publicationPossible, err)
+				}
 			}
 		}
 	}
@@ -262,17 +271,24 @@ func (client *Client) releaseOwnCarveOut(
 // with CreateIfAbsent, and verifies afterwards that the reservations document
 // still carries this incarnation. Any document it created and cannot keep is
 // removed again, conditionally on its own version.
-func (client *Client) publishPool(ctx context.Context, proposed poolDocument) (createOutcome, bool, error) {
-	reservationsData, err := encodeReservationsDocument(reservationsDocument{
+func (client *Client) publishPool(
+	ctx context.Context, proposed poolDocument, migrated bool,
+) (createOutcome, bool, error) {
+	reservationsData, err := encodeAllocationStateDocument(reservationsDocument{
 		PoolID: proposed.ID, Incarnation: proposed.Incarnation, Allocations: map[string]Allocation{},
 		Cooldown: proposed.Policy.Cooldown,
-	})
+	}, migrated)
 	if err != nil {
 		return createFinished, false, err
 	}
 
+	stateKey := reservationsKey(proposed.ID)
+	if migrated {
+		stateKey = allocationsKey(proposed.ID)
+	}
+
 	reservationsVersion, owned, _, err := client.createOwnDocument(
-		ctx, reservationsKey(proposed.ID), proposed.ID, reservationsData, proposed.Incarnation,
+		ctx, stateKey, proposed.ID, reservationsData, proposed.Incarnation,
 	)
 	if err != nil {
 		return createFinished, false, err
@@ -292,14 +308,14 @@ func (client *Client) publishPool(ctx context.Context, proposed poolDocument) (c
 			ctx, poolKey(proposed.ID), proposed.ID, poolData, proposed.Incarnation,
 		)
 		if err == nil && owned {
-			outcome, verifyErr := client.verifyPublishedPool(ctx, proposed, poolVersion)
+			outcome, verifyErr := client.verifyPublishedPool(ctx, proposed, poolVersion, stateKey)
 
 			return outcome, publicationPossible, verifyErr
 		}
 	}
 
 	cleanupErr := client.deleteOwnDocument(
-		ctx, reservationsKey(proposed.ID), proposed.ID, reservationsVersion, proposed.Incarnation,
+		ctx, stateKey, proposed.ID, reservationsVersion, proposed.Incarnation,
 	)
 	if err != nil || cleanupErr != nil {
 		return createFinished, publicationPossible, errors.Join(err, cleanupErr)
@@ -312,10 +328,11 @@ func (client *Client) verifyPublishedPool(
 	ctx context.Context,
 	proposed poolDocument,
 	poolVersion storage.Version,
+	stateKey string,
 ) (createOutcome, error) {
-	data, _, err := client.store.Get(ctx, reservationsKey(proposed.ID))
+	data, _, err := client.store.Get(ctx, stateKey)
 	if err == nil {
-		incarnation, decodeErr := documentIncarnation(reservationsKey(proposed.ID), proposed.ID, data)
+		incarnation, decodeErr := documentIncarnation(stateKey, proposed.ID, data)
 		if decodeErr != nil {
 			return createFinished, decodeErr
 		}
@@ -334,6 +351,28 @@ func (client *Client) verifyPublishedPool(
 	}
 
 	return createRaced, errCreateRaced
+}
+
+func (client *Client) allocationStateMode(ctx context.Context, parentPool string) (bool, error) {
+	if parentPool != "" {
+		documents, err := client.readPoolDocuments(ctx, parentPool)
+		if err != nil {
+			return false, err
+		}
+
+		if !documents.usable() {
+			return false, &OpError{Op: "create pool", Pool: parentPool, Err: ErrNotFound}
+		}
+
+		return documents.migrated, nil
+	}
+
+	keys, err := client.store.List(ctx, allocationsPrefix)
+	if err != nil {
+		return false, err
+	}
+
+	return len(keys) != 0, nil
 }
 
 // createOwnDocument reports whether the document at key now holds this call's
@@ -427,6 +466,12 @@ func documentIncarnation(key, poolID string, data []byte) (string, error) {
 		return pool.Incarnation, err
 	}
 
+	if strings.HasPrefix(key, allocationsPrefix) {
+		allocations, err := decodeAllocationsDocument(data, poolID)
+
+		return allocations.Incarnation, err
+	}
+
 	reservations, err := decodeReservationsDocument(data, poolID)
 
 	return reservations.Incarnation, err
@@ -438,6 +483,8 @@ type poolDocuments struct {
 	poolVersion         storage.Version
 	reservations        *reservationsDocument
 	reservationsVersion storage.Version
+	reservationsKey     string
+	migrated            bool
 }
 
 func (documents poolDocuments) usable() bool {
@@ -471,18 +518,43 @@ func (client *Client) readPoolDocuments(ctx context.Context, poolID string) (poo
 		documents.pool, documents.poolVersion = &pool, version
 	}
 
-	data, version, err = client.store.Get(ctx, reservationsKey(poolID))
-	switch {
-	case errors.Is(err, storage.ErrNotFound):
-	case err != nil:
-		return poolDocuments{}, err
-	default:
-		reservations, decodeErr := decodeReservationsDocument(data, poolID)
+	legacyData, legacyVersion, legacyErr := client.store.Get(ctx, reservationsKey(poolID))
+	newData, newVersion, newErr := client.store.Get(ctx, allocationsKey(poolID))
+
+	if legacyErr != nil && !errors.Is(legacyErr, storage.ErrNotFound) {
+		return poolDocuments{}, legacyErr
+	}
+
+	if newErr != nil && !errors.Is(newErr, storage.ErrNotFound) {
+		return poolDocuments{}, newErr
+	}
+
+	if legacyErr == nil && newErr == nil {
+		return poolDocuments{}, &OpError{
+			Op: "read pool", Pool: poolID, Reason: "migration_incomplete",
+			Err: fmt.Errorf("both reservations and allocations state exist: %w", ErrConflict),
+		}
+	}
+
+	if newErr == nil {
+		reservations, decodeErr := decodeAllocationsDocument(newData, poolID)
 		if decodeErr != nil {
 			return poolDocuments{}, decodeErr
 		}
 
-		documents.reservations, documents.reservationsVersion = &reservations, version
+		documents.reservations = &reservations
+		documents.reservationsVersion = newVersion
+		documents.reservationsKey = allocationsKey(poolID)
+		documents.migrated = true
+	} else if legacyErr == nil {
+		reservations, decodeErr := decodeReservationsDocument(legacyData, poolID)
+		if decodeErr != nil {
+			return poolDocuments{}, decodeErr
+		}
+
+		documents.reservations = &reservations
+		documents.reservationsVersion = legacyVersion
+		documents.reservationsKey = reservationsKey(poolID)
 	}
 
 	return documents, nil
@@ -710,6 +782,10 @@ func (client *Client) UpdatePoolMetadata(
 		defer lock.Unlock()
 	}
 
+	if _, err := client.readPoolDocuments(ctx, poolID); err != nil {
+		return err
+	}
+
 	var last error
 
 	for attempt := 1; ; attempt++ {
@@ -933,20 +1009,20 @@ func (client *Client) updatePoolCooldown(
 				stored.Released = nil
 			}
 
-			next, encodeErr := encodeReservationsDocument(stored)
+			next, encodeErr := encodeAllocationStateDocument(stored, documents.migrated)
 			if encodeErr != nil {
 				return encodeErr
 			}
 
-			_, err = client.store.PutIfMatch(ctx, reservationsKey(poolID), next, documents.reservationsVersion)
+			_, err = client.store.PutIfMatch(ctx, documents.reservationsKey, next, documents.reservationsVersion)
 			if err == nil {
 				return nil
 			}
 
 			if errors.Is(err, storage.ErrUnknownOutcome) {
-				current, _, getErr := client.store.Get(ctx, reservationsKey(poolID))
+				current, _, getErr := client.store.Get(ctx, documents.reservationsKey)
 				if getErr == nil {
-					observed, decodeErr := decodeReservationsDocument(current, poolID)
+					observed, decodeErr := decodeAllocationStateDocument(current, poolID, documents.migrated)
 					if decodeErr == nil && observed.Incarnation == stored.Incarnation &&
 						observed.Cooldown == cooldown {
 						return nil
@@ -1098,7 +1174,7 @@ func (client *Client) deletePoolAttempt(
 
 	if reservations != nil && reservations.Incarnation == target.reservationsIncarnation {
 		if retry, err := client.deletePoolDocument(
-			ctx, reservationsKey(poolID), documents.reservationsVersion,
+			ctx, documents.reservationsKey, documents.reservationsVersion,
 		); err != nil {
 			if locked {
 				lock.Unlock()

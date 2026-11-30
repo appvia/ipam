@@ -123,7 +123,7 @@ func (client *Client) allocateAttempt(
 	spec AllocationSpec,
 	request Request,
 ) (Allocation, bool, bool, error) {
-	pool, reservations, version, err := client.readPoolState(ctx, "allocate", poolID)
+	pool, reservations, stateKey, version, migrated, err := client.readPoolStateWithKey(ctx, "allocate", poolID)
 	if err != nil {
 		if conflictReason(err, "incarnation_mismatch") {
 			return Allocation{}, false, true, err
@@ -219,7 +219,7 @@ func (client *Client) allocateAttempt(
 	}
 	reservations.Allocations[spec.ID] = allocation
 
-	data, err := encodeReservationsDocument(reservations)
+	data, err := encodeAllocationStateDocument(reservations, migrated)
 	if err != nil {
 		return Allocation{}, false, false, err
 	}
@@ -227,7 +227,7 @@ func (client *Client) allocateAttempt(
 	// The successful CAS is the linearization point. The in-process mutex only
 	// reduces contention; separate clients remain correct because every stale
 	// version loses this write and recomputes from the winning document.
-	_, err = client.store.PutIfMatch(ctx, reservationsKey(poolID), data, version)
+	_, err = client.store.PutIfMatch(ctx, stateKey, data, version)
 	if err == nil {
 		return cloneAllocation(allocation), true, false, nil
 	}
@@ -468,7 +468,7 @@ func (client *Client) removeAllocation(
 	var last error
 
 	for attempt := 1; ; attempt++ {
-		_, reservations, version, err := client.readPoolState(ctx, "release", poolID)
+		_, reservations, stateKey, version, migrated, err := client.readPoolStateWithKey(ctx, "release", poolID)
 		if err != nil {
 			if conflictReason(err, "incarnation_mismatch") {
 				last = err
@@ -500,12 +500,12 @@ func (client *Client) removeAllocation(
 				}
 			}
 
-			data, encodeErr := encodeReservationsDocument(reservations)
+			data, encodeErr := encodeAllocationStateDocument(reservations, migrated)
 			if encodeErr != nil {
 				return encodeErr
 			}
 
-			_, err = client.store.PutIfMatch(ctx, reservationsKey(poolID), data, version)
+			_, err = client.store.PutIfMatch(ctx, stateKey, data, version)
 			if err == nil {
 				return nil
 			}
@@ -593,7 +593,7 @@ func (client *Client) UpdateAllocationMetadata(
 	var last error
 
 	for attempt := 1; ; attempt++ {
-		_, reservations, version, err := client.readPoolState(ctx, "update allocation", poolID)
+		_, reservations, stateKey, version, migrated, err := client.readPoolStateWithKey(ctx, "update allocation", poolID)
 		if err != nil {
 			if conflictReason(err, "incarnation_mismatch") {
 				last = err
@@ -612,12 +612,12 @@ func (client *Client) UpdateAllocationMetadata(
 
 			pruneReleased(&reservations, client.clock().UTC())
 
-			data, encodeErr := encodeReservationsDocument(reservations)
+			data, encodeErr := encodeAllocationStateDocument(reservations, migrated)
 			if encodeErr != nil {
 				return encodeErr
 			}
 
-			_, err = client.store.PutIfMatch(ctx, reservationsKey(poolID), data, version)
+			_, err = client.store.PutIfMatch(ctx, stateKey, data, version)
 			if err == nil {
 				return nil
 			}
@@ -651,31 +651,41 @@ func (client *Client) readPoolState(
 	ctx context.Context,
 	op, poolID string,
 ) (poolDocument, reservationsDocument, storage.Version, error) {
-	poolData, _, err := client.store.Get(ctx, poolKey(poolID))
+	pool, reservations, _, version, _, err := client.readPoolStateWithKey(ctx, op, poolID)
+
+	return pool, reservations, version, err
+}
+
+func (client *Client) readPoolStateWithKey(
+	ctx context.Context,
+	op, poolID string,
+) (poolDocument, reservationsDocument, string, storage.Version, bool, error) {
+	documents, err := client.readPoolDocuments(ctx, poolID)
 	if err != nil {
-		return poolDocument{}, reservationsDocument{}, "", mapStorageError(op, poolID, "", err)
+		if errors.Is(err, ErrConflict) {
+			return poolDocument{}, reservationsDocument{}, "", "", false, err
+		}
+
+		return poolDocument{}, reservationsDocument{}, "", "", false,
+			mapStorageError(op, poolID, "", err)
 	}
 
-	pool, err := decodePoolDocument(poolData, poolID)
-	if err != nil {
-		return poolDocument{}, reservationsDocument{}, "", err
+	if documents.pool == nil {
+		return poolDocument{}, reservationsDocument{}, "", "", false,
+			&OpError{Op: op, Pool: poolID, Err: ErrNotFound}
 	}
 
-	reservationsData, version, err := client.store.Get(ctx, reservationsKey(poolID))
-	if err != nil {
-		return poolDocument{}, reservationsDocument{}, "", mapStorageError(op, poolID, "", err)
+	if documents.reservations == nil {
+		return poolDocument{}, reservationsDocument{}, "", "", false,
+			&OpError{Op: op, Pool: poolID, Err: ErrNotFound}
 	}
 
-	reservations, err := decodeReservationsDocument(reservationsData, poolID)
-	if err != nil {
-		return poolDocument{}, reservationsDocument{}, "", err
+	if err := validate(*documents.pool, *documents.reservations); err != nil {
+		return poolDocument{}, reservationsDocument{}, "", "", false, err
 	}
 
-	if err := validate(pool, reservations); err != nil {
-		return poolDocument{}, reservationsDocument{}, "", err
-	}
-
-	return pool, reservations, version, nil
+	return *documents.pool, *documents.reservations, documents.reservationsKey,
+		documents.reservationsVersion, documents.migrated, nil
 }
 
 func (client *Client) observeAllocation(

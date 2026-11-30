@@ -1,6 +1,6 @@
 # ADR-0001: Migrate reservations storage to allocations
 
-**Status**: Proposed
+**Status**: Accepted
 **Date**: 2026-11-27
 **Scope**: BASE-0007 document format
 

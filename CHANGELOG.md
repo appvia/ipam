@@ -8,6 +8,15 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- Allocation state is migrating from `reservations/<pool-id>.json` to
+  version-3 `allocations/<pool-id>.json` through the explicit, idempotent
+  `ipam migrate allocations --confirm-no-legacy-writers` command. The bridge
+  release reads either form, writes the authoritative form, and refuses a pool
+  while both keys exist. Deploy the matching library, CLI and Terraform
+  provider together; independent or lazy provider upgrades are unsafe. Stop
+  every pre-bridge writer before migration, verify the complete report, then
+  resume only with the coordinated provider release.
+
 - **Breaking change:** URL-based opening now refuses unverified custom endpoints
   by default. Restore access with `--allow-unverified-backend`,
   `IPAM_ALLOW_UNVERIFIED_BACKEND=true`, or library consent through

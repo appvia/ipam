@@ -545,10 +545,10 @@ func TestAllocateLatencyAndCallCountAtFiveThousand(t *testing.T) {
 		t.Fatalf("Allocate() CIDR = %s, want %s", allocation.CIDR, want)
 	}
 
-	if counting.counts["get"] != 2 || counting.counts["put"] != 1 ||
+	if counting.counts["get"] != 3 || counting.counts["put"] != 1 ||
 		counting.counts["create"] != 0 || counting.counts["delete"] != 0 ||
 		counting.counts["list"] != 0 {
-		t.Fatalf("Allocate() calls = %v, want 2 gets and 1 put", counting.counts)
+		t.Fatalf("Allocate() calls = %v, want 3 gets and 1 put", counting.counts)
 	}
 
 	if elapsed > 10*time.Second {

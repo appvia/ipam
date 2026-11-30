@@ -4,11 +4,52 @@
 package ipam
 
 import (
+	"bytes"
 	"errors"
 	"net/netip"
 	"testing"
 	"time"
 )
+
+func TestCodecAllocationsV3RoundTripAC40(t *testing.T) {
+	t.Parallel()
+
+	state := reservationsDocument{
+		PoolID: "prod-main", Incarnation: "0123456789abcdef0123456789abcdef",
+		Allocations: map[string]Allocation{},
+	}
+
+	data, err := encodeAllocationsDocument(state)
+	if err != nil {
+		t.Fatalf("encodeAllocationsDocument() unexpected error: %v", err)
+	}
+
+	for _, field := range [][]byte{
+		[]byte(`"schema_version": 3`),
+		[]byte(`"kind": "allocations"`),
+		[]byte(`"cooldown": null`),
+		[]byte(`"released": {}`),
+	} {
+		if !bytes.Contains(data, field) {
+			t.Fatalf("allocations v3 is missing %s: %s", field, data)
+		}
+	}
+
+	decoded, err := decodeAllocationsDocument(data, state.PoolID)
+	if err != nil {
+		t.Fatalf("decodeAllocationsDocument() unexpected error: %v", err)
+	}
+
+	if !allocationDocumentsEqual(state, decoded) {
+		t.Fatalf("decoded allocations = %#v, want %#v", decoded, state)
+	}
+
+	if _, err := decodeAllocationsDocument([]byte(
+		`{"schema_version":2,"kind":"allocations","pool_id":"prod-main","incarnation":"0123456789abcdef0123456789abcdef","allocations":{},"cooldown":null,"released":{}}`,
+	), state.PoolID); !errors.Is(err, ErrUnsupportedSchema) {
+		t.Fatalf("decodeAllocationsDocument() version 2 error = %v, want unsupported schema", err)
+	}
+}
 
 func TestCodecRootDocumentsRoundTrip(t *testing.T) {
 	t.Parallel()
