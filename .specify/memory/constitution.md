@@ -2,7 +2,7 @@
 
 > **DRAFT** - not yet ratified. The platform team owns this file. Changes land through a pull request to `appvia/agentic-delivery` and reach product repos through repo-sync.
 
-**Version**: 0.5.0-draft | **Ratified**: pending | **Last amended**: 2026-11-27
+**Version**: 0.5.1-draft | **Ratified**: pending | **Last amended**: 2026-11-27
 
 This constitution sets the non-negotiables for every Requirement, spec, plan and Story delivered through the spec-driven pipeline. Agents and humans read it before writing a brief, spec, design or Story. A design that breaks a rule here must say so in its Constitution Check and get the gate approver's explicit sign-off.
 
@@ -61,3 +61,4 @@ Each principle bullet carries a stable id, `C-<roman>.<n>` (roman numeral of the
 - This constitution overrides local conventions when they conflict.
 - An amendment is a pull request that states the change, the reason and the migration for in-flight work. The platform team and at least one product owner approve it.
 - Versions follow semantic versioning: MAJOR removes or redefines a principle, MINOR adds one, PATCH clarifies wording.
+- While the version is 0.x and marked `-draft`, the constitution is not ratified: a MINOR bump may also remove or redefine a principle. Ratification sets 1.0.0, and the MAJOR rule applies from then on.
