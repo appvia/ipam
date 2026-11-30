@@ -43,9 +43,10 @@ operator setting or diagnostic result (AC-18).
 
 ## Unchanged persisted model
 
-`pools/<id>.json` and the legacy `reservations/<id>.json` retain their existing
+During this earlier requirement, `pools/<id>.json` and the legacy
+`reservations/<id>.json` retain their existing
 schema versions, incarnations and lifecycle within this backend-support
-change. A later, explicit BASE-0007 migration moves allocation state to
+change. The later, explicit BASE-0007 migration moves allocation state to
 `allocations/<id>.json` under its separate coordinated-release contract;
 that is not part of this requirement. `storage.Version` remains an opaque
 token, and all CAS operations remain unchanged. No classification, consent,

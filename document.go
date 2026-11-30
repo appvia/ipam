@@ -182,18 +182,82 @@ func encodeReservationsDocument(stored reservationsDocument) ([]byte, error) {
 	return data, nil
 }
 
+func encodeAllocationsDocument(stored reservationsDocument) ([]byte, error) {
+	legacy, err := encodeReservationsDocument(stored)
+	if err != nil {
+		return nil, err
+	}
+
+	wire, err := document.DecodeReservations(legacy, stored.PoolID)
+	if err != nil {
+		return nil, mapDocumentError("encode allocations document", err)
+	}
+
+	released := wire.Released
+	if released == nil {
+		released = map[string]string{}
+	}
+
+	data, err := document.EncodeAllocations(document.Allocations{
+		SchemaVersion: document.SchemaVersionV3,
+		Kind:          "allocations",
+		PoolID:        wire.PoolID,
+		Incarnation:   wire.Incarnation,
+		Allocations:   wire.Allocations,
+		Cooldown:      wire.Cooldown,
+		Released:      released,
+	})
+	if err != nil {
+		return nil, mapDocumentError("encode allocations document", err)
+	}
+
+	return data, nil
+}
+
 func decodeReservationsDocument(data []byte, expectedPoolID string) (reservationsDocument, error) {
 	stored, err := document.DecodeReservations(data, expectedPoolID)
 	if err != nil {
 		return reservationsDocument{}, mapDocumentError("decode reservations document", err)
 	}
 
+	return decodeAllocationDocumentState(stored, "decode reservations document")
+}
+
+func decodeAllocationsDocument(data []byte, expectedPoolID string) (reservationsDocument, error) {
+	wire, err := document.DecodeAllocations(data, expectedPoolID)
+	if err != nil {
+		return reservationsDocument{}, mapDocumentError("decode allocations document", err)
+	}
+
+	return decodeAllocationDocumentState(document.Reservations(wire), "decode allocations document")
+}
+
+func encodeAllocationStateDocument(stored reservationsDocument, migrated bool) ([]byte, error) {
+	if migrated {
+		return encodeAllocationsDocument(stored)
+	}
+
+	return encodeReservationsDocument(stored)
+}
+
+func decodeAllocationStateDocument(data []byte, expectedPoolID string, migrated bool) (reservationsDocument, error) {
+	if migrated {
+		return decodeAllocationsDocument(data, expectedPoolID)
+	}
+
+	return decodeReservationsDocument(data, expectedPoolID)
+}
+
+func decodeAllocationDocumentState(
+	stored document.Reservations,
+	operation string,
+) (reservationsDocument, error) {
 	if err := validatePoolID(stored.PoolID); err != nil {
-		return reservationsDocument{}, fmt.Errorf("decode reservations document: %w", err)
+		return reservationsDocument{}, fmt.Errorf("%s: %w", operation, err)
 	}
 
 	if !validIncarnation(stored.Incarnation) {
-		return reservationsDocument{}, fmt.Errorf("decode reservations document incarnation: %w", ErrInvalidArgument)
+		return reservationsDocument{}, fmt.Errorf("%s incarnation: %w", operation, ErrInvalidArgument)
 	}
 
 	allocations := make(map[string]Allocation, len(stored.Allocations))

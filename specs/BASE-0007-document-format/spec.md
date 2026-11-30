@@ -10,7 +10,7 @@
 
 ### Journey 1 - Reopen persisted pool and allocation data (Priority: P1)
 
-As a library caller, I want stored pool documents and reservations documents to retain their identities, CIDRs, requests and metadata when another client reads them, so that persisted address assignments remain usable.
+As a library caller, I want stored pool documents and authoritative allocation-state documents to retain their identities, CIDRs, requests and metadata when another client reads them, including across the explicit legacy-key migration, so that persisted address assignments remain usable.
 
 **Why this priority**: Every pool and allocation operation depends on interpreting previously stored data.
 
@@ -29,7 +29,7 @@ As a library caller or storage operator, I want a document with an unsupported v
 ## Acceptance criteria *(mandatory)*
 
 - **AC-1**: **Given** a previous-release store containing a valid pool at `pools/tenant-a.json` and allocation state at `reservations/tenant-a.json`, **When** the operator runs `ipam migrate allocations` and the migration completes, **Then** the pool document is unchanged, the allocation state is semantically preserved in an `allocations/tenant-a.json` document with `schema_version: 3` and `kind: allocations`, and the legacy document is removed. `reservations/` remains the legacy kind and key until this explicit migration; both keys together fail closed while the conditional cutover is incomplete.
-  - Evidence: review of this spec and [ADR-0001](decisions/ADR-0001-allocations-storage-migration.md) for the exact field mapping, migration algorithm, failure handling and mixed-version rules. The runtime migration and cross-version tests are required by the future implementation Story; this documentation-only Story does not implement executable migration behavior.
+  - Evidence: review of this spec and [ADR-0001](decisions/ADR-0001-allocations-storage-migration.md) for the exact field mapping; `migration_test.go` `TestMigrateAllocationsPreviousReleaseStore` and `TestMigrateAllocationsCrossVersionSafety` exercise preservation, cutover, idempotency, stale conditions and mixed-version failure.
 
 - **AC-2**: **Given** a valid version 1 pool document, **When** it is read and serialized again, **Then** its `schema_version`, `kind`, `pool_id`, `incarnation`, `family`, `cidrs`, `parent`, `description` and `labels` are retained, including a parent's `pool_id` and `allocation_id` when present.
   - Evidence: `document_test.go` `TestCodecRootDocumentsRoundTrip` (library pool encode/decode and CIDR preservation); `internal/document/codec_test.go` `TestCodecGoldenFilesRoundTripByteIdentically/pool v1` and `TestCodecPoolRoundTrip` (full field retention at the internal codec boundary).
@@ -148,14 +148,14 @@ As a library caller or storage operator, I want a document with an unsupported v
   - Evidence: `metadata_test.go` `TestMetadataLimitsDoNotAffectReads` (`GetPool`, `ListPools`, `GetAllocation` and `ListAllocations`).
 
 - **AC-40**: **Given** a store written by the previous release, **When** the operator runs `ipam migrate allocations` as defined in [ADR-0001](decisions/ADR-0001-allocations-storage-migration.md), **Then** every pool and its allocation state remain readable and writable, new allocation-state writes use `allocations/<pool-id>.json`, and a store holding both keys for a pool is refused without any write.
-  - Evidence: UNTESTED until appvia/ipam#109 implements the migration (runtime contract in ADR-0001).
+  - Evidence: `migration_test.go` `TestMigrateAllocationsPreviousReleaseStore` and `TestMigrateAllocationsCrossVersionSafety`; `migration.go` `Client.MigrateAllocations`; `cmd/ipam/commands.go` `migrate allocations`.
 
 - **AC-41**: **Given** a migrated store, **When** doctor or backend inspection runs, **Then** it reads and probes `allocations/<pool-id>.json`, and the repository's docs and tests use the allocations name; `reservations/` appears only as migration input, legacy fixtures or compatibility notes.
   - Evidence: UNTESTED until appvia/ipam#110 updates doctor, docs and tests.
 
 ## Non-functional requirements *(mandatory)*
 
-- **NFR-1**: The current codec supports 2 numeric schema versions, 1 and 2. The allocation-storage migration reserves schema version 3 for the new `allocations` kind; runtime support arrives only with the coordinated migration release. Current source: `internal/document/types.go` `SchemaVersionV1` and `SchemaVersionV2`; `internal/document/codec.go` `validateEnvelope`.
+- **NFR-1**: The codec supports schema versions 1 and 2 for legacy `reservations` and version 3 for the migrated `allocations` kind. It never interprets one kind as another schema. Source: `internal/document/types.go` `SchemaVersionV1`, `SchemaVersionV2` and `SchemaVersionV3`; `internal/document/codec.go` `DecodeReservations` and `DecodeAllocations`.
 - **NFR-2**: Serialized JSON uses 2 spaces per indentation level and ends with 1 newline character. Source: `internal/document/codec.go` `encode`; byte-level compatibility is checked by `TestCodecGoldenFilesRoundTripByteIdentically`.
 - **NFR-3**: Persisted cooldown duration has 1-second resolution and is represented as an integer number of seconds. Source: `internal/document/types.go` `Cooldown.Seconds`; `document.go` `encodeCooldownState` and `decodeCooldownState`.
 - **NFR-4**: The allocations migration uses storage conditional writes only. It never relies on a process-local lock, object-storage rename, an unversioned put or an out-of-band lease for correctness. Source contract: [ADR-0001](decisions/ADR-0001-allocations-storage-migration.md).
@@ -180,7 +180,7 @@ As a library caller or storage operator, I want a document with an unsupported v
 - General pool ID, allocation ID, CIDR and caller-supplied metadata validation rules: see BASE-0005 input-validation. This spec covers ID and CIDR validation at the stored-document boundary; metadata read compatibility is specified in AC-39, while BASE-0005 AC-36 defines the corresponding library read behavior.
 - Error type structure, operation context and general error text: see BASE-0006 error-contract. This spec identifies the document conditions producing those errors.
 - Object-storage transport, ETags, listing semantics and backend durability: see BASE-0010 storage-contract and BASE-0011 through BASE-0013 for backend-specific behaviour.
-- A public document-codec API or preservation of unrecognised JSON fields. The explicit bulk migration command is contractually reserved in this decision; it is not implemented by this Story.
+- A public document-codec API or preservation of unrecognised JSON fields.
 
 ## Allocations migration contract
 

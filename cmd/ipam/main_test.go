@@ -213,6 +213,7 @@ func TestCLIRefusesUnverifiedBackend(t *testing.T) {
 		{"alloc create", []string{"alloc", "create", "fictional-pool", "--prefix-length", "24"}},
 		{"alloc update", []string{"alloc", "update", "fictional-pool", "01900000-0000-7000-8000-000000000000", "--description", "synthetic"}},
 		{"alloc release", []string{"alloc", "release", "fictional-pool", "01900000-0000-7000-8000-000000000000"}},
+		{"migrate allocations", []string{"migrate", "allocations", "--confirm-no-legacy-writers"}},
 	}
 
 	for _, selector := range []string{"flag", "environment"} {
@@ -605,6 +606,33 @@ func backends(t *testing.T) map[string]*harness {
 	t.Helper()
 
 	return map[string]*harness{"mem": newMemHarness(t), "file": newFileHarness(t)}
+}
+
+func TestCLIAllocationsMigrationRequiresQuiescenceConfirmation(t *testing.T) {
+	h := newMemHarness(t)
+	h.ok("pool", "create", "prod", "--cidr", "10.0.0.0/24")
+
+	missing := h.run("migrate", "allocations")
+	if missing.code != exitUsage || !strings.Contains(missing.stderr, "--confirm-no-legacy-writers") {
+		t.Fatalf("unconfirmed migration = %+v", missing)
+	}
+
+	migrated := h.run("migrate", "allocations", "--confirm-no-legacy-writers", "-o", "json")
+	if migrated.code != exitOK || migrated.stderr != "" {
+		t.Fatalf("migration = %+v", migrated)
+	}
+
+	var report ipam.MigrationReport
+	if err := json.Unmarshal([]byte(migrated.stdout), &report); err != nil {
+		t.Fatalf("migration report is invalid JSON: %v", err)
+	}
+
+	if !slices.Equal(report.Migrated, []string{"prod"}) {
+		t.Fatalf("migration report = %#v", report)
+	}
+
+	h.ok("alloc", "create", "prod", "--prefix-length", "26", "--id", "01900000-0000-7000-8000-000000000001")
+	_ = h.ok("pool", "get", "prod")
 }
 
 func (h *harness) run(args ...string) result {

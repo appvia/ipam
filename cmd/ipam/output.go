@@ -205,6 +205,16 @@ func (c *cli) printAllocations(allocations []ipam.Allocation, single bool) error
 	return table.Flush()
 }
 
+func (c *cli) printMigrationReport(report ipam.MigrationReport) error {
+	if c.output == "json" {
+		return writeJSON(c.stdout, report)
+	}
+
+	_, err := fmt.Fprintln(c.stdout, report)
+
+	return err
+}
+
 func formatLabels(labels map[string]string) string {
 	if len(labels) == 0 {
 		return "-"

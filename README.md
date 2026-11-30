@@ -50,12 +50,14 @@ creator from reviving a deleted pool.
 
 ## Storage layout
 
-A backend holds two JSON documents per pool, below an optional prefix:
+A backend holds one pool document and one authoritative allocation-state
+document per pool, below an optional prefix:
 
 | Key | Contents | Written by |
 | --- | --- | --- |
 | `pools/<id>.json` | the pool definition | `CreatePool`, `UpdatePoolMetadata`, `DeletePool` |
-| `reservations/<id>.json` | the pool's allocations | `Allocate`, `Release`, `UpdateAllocationMetadata`, and pool create/delete |
+| `reservations/<id>.json` | legacy allocation state before migration | bridge writes before cutover |
+| `allocations/<id>.json` | allocation state after migration | `Allocate`, `Release`, `UpdateAllocationMetadata`, and pool create/delete after cutover |
 
 Splitting them means that allocating never touches the pool definition, so an
 identity that may only allocate needs no write access to `pools/*`.
@@ -85,7 +87,11 @@ identity that may only allocate needs no write access to `pools/*`.
 }
 ```
 
-`parent` is present only on child pools. `reservations/prod-main.json`:
+`parent` is present only on child pools. The legacy v1
+`reservations/prod-main.json` format is shown below; migration preserves its
+fields in a v3 document at `allocations/prod-main.json` with kind
+`allocations`, `cooldown: null` and `released: {}` when those values were
+absent.
 
 ```json
 {
@@ -128,6 +134,8 @@ Each document picks its schema version on its own, every time it's written:
   records, and v2 otherwise. A v2 reservations document adds `cooldown`
   (`mode` and whole `seconds`) and `released`, a map from each released CIDR to
   the time its cooldown ends.
+- The migrated allocations document is always v3 and always contains
+  `cooldown` (possibly `null`) and `released` (possibly `{}`).
 
 So a pool created with the default `best-fit` strategy has a v2 pool document,
 and a `lowest` pool without a cooldown keeps exactly the v1 bytes shown above.
@@ -498,6 +506,40 @@ probe only tests conditional replacement, not the full storage contract.
 
 ## Upgrading
 
+### Allocations storage migration
+
+The bridge release moves allocation state from the legacy
+`reservations/<pool-id>.json` documents to version-3
+`allocations/<pool-id>.json` documents. Deploy the matching library, CLI and
+Terraform provider together. Independent or lazy provider upgrades are not a
+safe migration strategy.
+
+1. Deploy the bridge release everywhere and verify existing workloads remain
+   on the legacy key. Give the migration identity the conditional create and
+   conditional delete permissions required for both allocation-state prefixes.
+2. Stop every workload that can contain a client from before the bridge
+   release. No storage marker can prove process quiescence; the flag below is
+   the operator acknowledgement that it has happened.
+3. Run `ipam migrate allocations --confirm-no-legacy-writers`. The command is
+   idempotent. Inspect `migrated`, `unchanged`, `conflicted` and `unresolved`
+   in its JSON or table report, and rerun it after resolving a listed conflict.
+4. Resume workloads only with the coordinated provider release. A migrated
+   pool no longer has a readable legacy object, and bridge clients write to
+   its allocations object.
+
+The command creates the complete v3 object before conditionally deleting the
+exact legacy version it read. A differing target, invalid document, stale
+condition or uncertain result is a conflict or unresolved state; the command
+does not choose a winner or overwrite either object. Ordinary reads and writes
+also fail closed while both keys exist and perform no mutation.
+
+Rollback is a coordinated operation, not a flag on the migration command.
+Stop every writer first, then restore the previous store state from verified
+object versions or backup and start only the previous matching release. Never
+rollback one workload at a time or run old clients while both key forms exist.
+
+### Policy format upgrade
+
 Upgrade every client that reads the bucket (library users, the CLI, the
 Terraform provider) before you create a pool with a strategy other than
 `lowest` or with a cooldown, and before you switch an existing pool to one
@@ -773,8 +815,9 @@ spread across documents. Within one process the client also serialises writes
 to the same pool, which removes self-contention.
 
 Child-pool creation writes three documents in order: the carve-out in the
-parent's reservations, the child's reservations document, then the child's
-pool document. On a returned creation failure, the library attempts to release
+parent's authoritative allocation state, the child's allocation-state
+document, then the child's pool document. On a returned creation failure, the
+library attempts to release
 that call's carve-out with a context detached from caller cancellation and
 bounded to **five seconds**. It releases only when neither child document of
 that incarnation remains. The original error remains identifiable with
@@ -806,19 +849,20 @@ markers or orphan scans. Residue keeps space reserved rather than overlapping.
 Two kinds of identity use the store:
 
 - The **platform identity** owns the pool hierarchy. It writes and deletes
-  `pools/*` and `reservations/*`, and lists the bucket.
+  `pools/*`, `reservations/*` and `allocations/*`, and lists the bucket.
 - Each **environment's deploy identity** allocates. It reads `pools/*` and
-  `reservations/*`, and may only overwrite `reservations/<pool>.json` for its
-  own environment's pools. It never deletes: releasing an allocation is an
-  overwrite. An environment with no pools of its own is read-only.
+  `reservations/*` and `allocations/*`, and may only overwrite the allocation
+  state for its own environment's pools. It never deletes: releasing an
+  allocation is an overwrite. An environment with no pools of its own is
+  read-only.
 
 Required permissions:
 
 | Role | Needs |
 | --- | --- |
-| Platform | read, write and delete on `pools/*` and `reservations/*`; list the bucket or container |
-| Environment | read on `pools/*` and `reservations/*`; overwrite (no delete) on its own `reservations/<pool>.json`; unconditional `s3:ListBucket` on AWS |
-| Reader | read on `pools/*` and `reservations/*`; list |
+| Platform | read, write and delete on `pools/*`, `reservations/*` and `allocations/*`; list the bucket or container |
+| Environment | read on all document prefixes; overwrite (no delete) its own legacy and migrated allocation-state documents; unconditional `s3:ListBucket` on AWS |
+| Reader | read on all document prefixes; list |
 
 On S3 the environment identity needs `s3:ListBucket` without a prefix
 condition. S3 answers a request for a missing key with 404 only to callers
@@ -842,7 +886,8 @@ for bucket `acme-ipam` and pools `uks-prod` and `ukw-prod`. Add
       "Action": ["s3:GetObject"],
       "Resource": [
         "arn:aws:s3:::acme-ipam/pools/*",
-        "arn:aws:s3:::acme-ipam/reservations/*"
+        "arn:aws:s3:::acme-ipam/reservations/*",
+        "arn:aws:s3:::acme-ipam/allocations/*"
       ]
     },
     {
@@ -851,7 +896,9 @@ for bucket `acme-ipam` and pools `uks-prod` and `ukw-prod`. Add
       "Action": ["s3:PutObject"],
       "Resource": [
         "arn:aws:s3:::acme-ipam/reservations/uks-prod.json",
-        "arn:aws:s3:::acme-ipam/reservations/ukw-prod.json"
+        "arn:aws:s3:::acme-ipam/reservations/ukw-prod.json",
+        "arn:aws:s3:::acme-ipam/allocations/uks-prod.json",
+        "arn:aws:s3:::acme-ipam/allocations/ukw-prod.json"
       ]
     },
     {
@@ -865,14 +912,15 @@ for bucket `acme-ipam` and pools `uks-prod` and `ukw-prod`. Add
 ```
 
 The platform policy grants `s3:GetObject`, `s3:PutObject` and
-`s3:DeleteObject` on `pools/*` and `reservations/*`, plus the same
-`BucketRead` statement.
+`s3:DeleteObject` on `pools/*`, `reservations/*` and `allocations/*`, plus the
+same `BucketRead` statement.
 
 ### Azure role assignment for an environment
 
 Environment identities get two assignments at container scope. One is
 `Storage Blob Data Reader`. The other carries a version 2.0 condition that
-allows `blobs/write` only on the environment's own reservations documents.
+allows `blobs/write` only on the environment's own reservation or allocation
+state documents.
 `terraform-azurerm-ipam` offers two ways to grant it, chosen by
 `environment_role`:
 
@@ -900,6 +948,10 @@ that owns `uks-prod` and `ukw-prod`:
   @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'reservations/uks-prod.json'
   OR
   @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'reservations/ukw-prod.json'
+  OR
+  @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'allocations/uks-prod.json'
+  OR
+  @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'allocations/ukw-prod.json'
  )
 )
 ```
