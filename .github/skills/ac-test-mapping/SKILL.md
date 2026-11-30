@@ -26,32 +26,32 @@ pr-verify fails F2 when a diff adds either kind, and judges the AC by the proof 
 
 ## The mapping table
 
-Put this table in the PR description, one row per acceptance criterion in scope:
+Put this table in the PR description under F4, one row per acceptance criterion in scope:
 
 | AC | Proof | Test, check or document | CI check | Status |
 | --- | --- | --- | --- | --- |
-| AC-3 | test | `AC-3: rejects invites from non-admins` (test/tenants/invite.test.ts) | `test` | pass |
-| AC-4 | check | `markdownlint-cli2 "docs/**/*.md"` | `lint` | pass |
+| AC-3 | test | `AC-3: rejects invites from non-admins` (test/tenants/invite.test.ts) | `test` | pending CI |
+| AC-4 | check | `markdownlint-cli2 "docs/**/*.md"` | `lint` | pending CI |
 | AC-5 | review | `docs/runbook.md` | `qa-verifier` | pending review |
 
 - Name tests after the AC (`it("AC-3: ...")`), so a search for `AC-3` finds them.
 - For `test` and `check`, the CI check is the status check name that ran the test or check, as GitHub shows it on the PR.
 - For `review`, name the document and use `qa-verifier` as the CI check. The verifier reads the document against the AC; it is met only if the text says what the AC asks, completely and without contradicting the spec or other documents.
 - An AC with no proof is `unmapped`. Say so in the table; don't hide it.
-- Use real CI results only. Never mark a row `pass` from a local run alone.
+- Status is a real CI result on the head SHA, or `pending CI` until one exists. Never mark a row `pass` from a local run alone.
 
 The pr-verify verdict line records the same mapping: each `mapped` entry carries `"proof":"test|check|review"`, and a missing `proof` means `test`.
 
 ## Final verification (F1 to F4)
 
-Tick each row only with evidence, and link that evidence:
+The author describes the evidence under each row and never ticks a box: the workflow ticks each row from the verifier's result.
 
 - **F1 Story compliance:** the diff delivers the Story's What to build within its Constraints, and nothing extra. List and justify every changed file outside the Story's Hints.
 - **F2 Code quality:** lint, types and code review clean, and every new test can actually fail and exercises the repository's own code rather than prose or behaviour written inside the test. Link the CI run.
 - **F3 Test evidence:** each Test expectation in the Story (for a Bug, the reproduction) has its test, with a happy path and a failure path, and CI evidence. Link the test names or run logs. A Test expectation that names only review or an existing check needs no new test.
 - **F4 Spec fidelity:** every acceptance criterion maps to its proof in the mapping table, and the diff does not drift from the spec or the Story.
 
-If a row can't be ticked, leave it unticked and say why in one line.
+If a row has no evidence yet, say why in one line.
 
 ## Data rule
 
