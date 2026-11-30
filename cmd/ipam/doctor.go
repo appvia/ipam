@@ -28,7 +28,9 @@ Checks:
   backend                 pools/ can be listed and a pool document read.
   data-protection         versioning or soft delete is enabled (unknown: WARN).
   hierarchical-namespace  Azure accounts with a hierarchical namespace FAIL.
-  write-probe             per pool: re-writes reservations/<pool>.json with its
+  write-probe             per pool: re-writes the authoritative allocation-state
+                          document (allocations/<pool>.json after migration;
+                          reservations/<pool>.json before it) with its
                           own bytes under a deliberately wrong version. A
                           precondition failure means writes are allowed and
                           conditional writes are honoured; access denied means
@@ -242,7 +244,7 @@ func writeExpectations(write, noWrite []string) (map[string]bool, error) {
 }
 
 // diagnose runs every check. It only reads, apart from the write probe, which
-// sends a pool's own reservations bytes under a version that cannot match.
+// sends a pool's own allocation-state bytes under a version that cannot match.
 func diagnose(ctx context.Context, store storage.Storage, fileBackend bool, expectations map[string]bool, probeEnabled bool) doctorReport {
 	var report doctorReport
 
@@ -389,29 +391,55 @@ func checkProtection(ctx context.Context, store storage.Storage, fileBackend boo
 	return []checkResult{protection, namespace}
 }
 
-// probeWrite re-writes reservations/<pool>.json with its own bytes under a
-// version that cannot match, so a backend honouring conditional writes
-// rejects it and a backend ignoring them writes identical content.
+// probeWrite re-writes the authoritative allocation-state document with its
+// own bytes under a version that cannot match, so a backend honouring
+// conditional writes rejects it and a backend ignoring them writes identical
+// content.
 func probeWrite(ctx context.Context, store storage.Storage, pool string, wantWrite, expected bool) checkResult {
 	result := checkResult{Check: "write-probe", Pool: pool, Status: statusFail}
-	key := "reservations/" + pool + ".json"
+	allocationsKey := "allocations/" + pool + ".json"
+	legacyKey := "reservations/" + pool + ".json"
 
-	data, _, err := store.Get(ctx, key)
-	if err != nil {
-		result.Status = statusWarn
+	newData, _, newErr := store.Get(ctx, allocationsKey)
+	legacyData, _, legacyErr := store.Get(ctx, legacyKey)
 
-		if errors.Is(err, storage.ErrNotFound) {
-			result.Detail = "no reservations document; write probe skipped"
-		} else {
-			result.Detail = fmt.Sprintf("reservations document not readable (%v); write probe skipped", err)
+	for _, state := range []struct {
+		key string
+		err error
+	}{{allocationsKey, newErr}, {legacyKey, legacyErr}} {
+		if state.err != nil && !errors.Is(state.err, storage.ErrNotFound) {
+			result.Status = statusWarn
+			result.Detail = fmt.Sprintf("allocation-state document not readable at %s (%v); write probe skipped", state.key, state.err)
+
+			return result
 		}
+	}
+
+	if newErr == nil && legacyErr == nil {
+		result.Status = statusWarn
+		result.Detail = "both allocations and legacy reservations documents exist; write probe skipped"
+
+		return result
+	}
+
+	key := allocationsKey
+	data := newData
+
+	if newErr != nil {
+		key = legacyKey
+		data = legacyData
+	}
+
+	if newErr != nil && legacyErr != nil {
+		result.Status = statusWarn
+		result.Detail = "no allocation-state document; write probe skipped"
 
 		return result
 	}
 
 	var writable bool
 
-	_, err = store.PutIfMatch(ctx, key, data, probeVersion)
+	_, err := store.PutIfMatch(ctx, key, data, probeVersion)
 
 	switch {
 	case err == nil:

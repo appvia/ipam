@@ -39,7 +39,7 @@ Changing a code or the mapping order in `exitCode` is a breaking change; update 
 
 ## DOCTOR
 - Must never create, delete or change data. Checks: backend reachability, data protection (`storage.Inspector`; Unknown -> WARN), hierarchical namespace (FAIL), and a per-pool write probe.
-- The write probe re-writes an existing reservations document with its own bytes under a version that can never match, and classifies precondition-failed / access-denied / success. Any change to the probe version must stay unmatchable on every backend AND be one Azure evaluates past its If-Match syntax check; read the comment in `doctor.go` before touching it.
+- The write probe reads both allocation-state keys to reject an incomplete migration, then re-writes the authoritative document with its own bytes under a version that can never match; migrated stores use `allocations/<id>.json` and pre-migration stores use the legacy key for compatibility. It classifies precondition-failed / access-denied / success. Any change to the probe version must stay unmatchable on every backend AND be one Azure evaluates past its If-Match syntax check; read the comment in `doctor.go` before touching it.
 - `--expect-write` / `--expect-no-write POOL` turn a pool's probe into a PASS/FAIL assertion (grant verification).
 - `fragmentation` check per pool: read-only, never FAIL; WARN when index >= 0.5 and capacity >= 4 or stats unavailable (error class only, never error text). A WARN makes the overall result `warn`, exit 0.
 - Cannot detect a backend ignoring conditional DELETE (probing would delete data).

@@ -92,7 +92,7 @@ A developer connects to Azurite using its published development account through 
   - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/everything readable and enabled`; `TestInspectAzureAccount/first document unversioned, a later one versioned`
 
 - **AC-20**: **Given** reservation documents have no version IDs, there are no reservation documents, reservation listing is denied or a reservation's properties cannot be read because access is denied, **When** a caller calls `Inspect`, **Then** versioning is `storage.Unknown`, not `storage.No`, without failing the inspection for those conditions.
-  - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/no blob has a version id: documents may predate versioning, so unknown`; `TestInspectAzureAccount/no reservations document to read`; `TestInspectAzureAccount/listing denied`; `TestInspectAzureAccount/reservations document not readable`
+  - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/no blob has a version id: documents may predate versioning, so unknown`; `TestInspectAzureAccount/no allocations document to read`; `TestInspectAzureAccount/listing denied`; `TestInspectAzureAccount/allocations document not readable`
 
 - **AC-21**: **Given** the caller cannot read account information or blob-service properties, **When** a caller calls `Inspect`, **Then** the inaccessible hierarchical-namespace or soft-delete property is `storage.Unknown` and the inspection can still return a report.
   - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/container-scoped role cannot read service properties or account info`

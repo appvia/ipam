@@ -7,7 +7,7 @@
 //
 // Accounts with hierarchical namespace (ADLS Gen2) are unsupported: a rename
 // can move a blob past the path-based role-assignment conditions that confine
-// each environment to its own reservations. Use a flat-namespace account.
+// each environment to its own allocations. Use a flat-namespace account.
 //
 // Authentication uses an azcore.TokenCredential, normally built by
 // AuthConfig.Credential through github.com/Azure/entrauth/aztfauth with the

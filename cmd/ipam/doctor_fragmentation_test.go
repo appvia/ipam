@@ -93,7 +93,7 @@ func TestDoctorFragmentationHealthyPoolPasses(t *testing.T) {
 		}
 	}
 
-	if writes := store.recordedWrites(); len(writes) != 1 || writes[0] != "put reservations/p.json "+string(probeVersion) {
+	if writes := store.recordedWrites(); len(writes) != 1 || writes[0] != "put allocations/p.json "+string(probeVersion) {
 		t.Fatalf("writes = %q, want only the probe", writes)
 	}
 }
@@ -150,6 +150,10 @@ func TestDoctorFragmentedPoolWarnsWithExitZero(t *testing.T) {
 		}
 	}
 
+	if _, err := client.MigrateAllocations(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
 	store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
 
 	res := runDoctor(t, store, "-o", "json")
@@ -174,7 +178,7 @@ func TestDoctorFragmentedPoolWarnsWithExitZero(t *testing.T) {
 		t.Fatalf("detail = %q", check.Detail)
 	}
 
-	if writes := store.recordedWrites(); len(writes) != 1 || writes[0] != "put reservations/f.json "+string(probeVersion) {
+	if writes := store.recordedWrites(); len(writes) != 1 || writes[0] != "put allocations/f.json "+string(probeVersion) {
 		t.Fatalf("writes = %q, want only the probe", writes)
 	}
 
@@ -187,17 +191,17 @@ func TestDoctorFragmentedPoolWarnsWithExitZero(t *testing.T) {
 func TestDoctorFragmentationUnsupportedSchemaWarns(t *testing.T) {
 	mem := newPoolStore(t)
 
-	data, version, err := mem.Get(t.Context(), "reservations/p.json")
+	data, version, err := mem.Get(t.Context(), "allocations/p.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	changed := regexp.MustCompile(`"schema_version":\s*\d+`).ReplaceAll(data, []byte(`"schema_version": 3`))
+	changed := regexp.MustCompile(`"schema_version":\s*\d+`).ReplaceAll(data, []byte(`"schema_version": 4`))
 	if string(changed) == string(data) {
 		t.Fatalf("no schema_version in %s", data)
 	}
 
-	if _, err := mem.PutIfMatch(t.Context(), "reservations/p.json", changed, version); err != nil {
+	if _, err := mem.PutIfMatch(t.Context(), "allocations/p.json", changed, version); err != nil {
 		t.Fatal(err)
 	}
 

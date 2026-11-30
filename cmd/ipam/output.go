@@ -18,7 +18,7 @@ import (
 
 const supportRiskWarning = "ipam: warning: unverified backend; conditional creation, replacement and deletion must be enforced " +
 	"(S3: PutObject If-None-Match: * for creation and If-Match: <etag> for replacement; DeleteObject If-Match: <etag> for deletion). " +
-	"Enforcement cannot be checked by opening; ignoring these conditions risks concurrent corruption of pool and reservation documents. " +
+	"Enforcement cannot be checked by opening; ignoring these conditions risks concurrent corruption of pool and allocation-state documents. " +
 	"Consent: --allow-unverified-backend or IPAM_ALLOW_UNVERIFIED_BACKEND=true. " +
 	"See https://github.com/appvia/ipam#supported-backends"
 

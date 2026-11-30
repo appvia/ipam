@@ -87,16 +87,13 @@ identity that may only allocate needs no write access to `pools/*`.
 }
 ```
 
-`parent` is present only on child pools. The legacy v1
-`reservations/prod-main.json` format is shown below; migration preserves its
-fields in a v3 document at `allocations/prod-main.json` with kind
-`allocations`, `cooldown: null` and `released: {}` when those values were
-absent.
+`parent` is present only on child pools. The authoritative
+`allocations/prod-main.json` is version 3 with kind `allocations`:
 
 ```json
 {
-  "schema_version": 1,
-  "kind": "reservations",
+  "schema_version": 3,
+  "kind": "allocations",
   "pool_id": "prod-main",
   "incarnation": "0123456789abcdef0123456789abcdef",
   "allocations": {
@@ -122,7 +119,9 @@ absent.
       "labels": {},
       "created_at": "2026-10-29T12:31:00Z"
     }
-  }
+  },
+  "cooldown": null,
+  "released": {}
 }
 ```
 
@@ -130,16 +129,15 @@ Each document picks its schema version on its own, every time it's written:
 
 - The pool document is v1 when the strategy is `lowest`, and v2 otherwise. A
   v2 pool document adds `strategy`.
-- The reservations document is v1 when the pool has no cooldown and no release
-  records, and v2 otherwise. A v2 reservations document adds `cooldown`
-  (`mode` and whole `seconds`) and `released`, a map from each released CIDR to
-  the time its cooldown ends.
-- The migrated allocations document is always v3 and always contains
+- The allocations document is always v3 and always contains
   `cooldown` (possibly `null`) and `released` (possibly `{}`).
 
+Before the explicit migration, the bridge also reads and writes the legacy
+`reservations/<id>.json` schema versions 1 and 2 described under
+[Allocations storage migration](#allocations-storage-migration).
+
 So a pool created with the default `best-fit` strategy has a v2 pool document,
-and a `lowest` pool without a cooldown keeps exactly the v1 bytes shown above.
-The v2 forms of the same two documents:
+and a `lowest` pool uses the v1 pool document. The v2 pool form is:
 
 ```json
 {
@@ -165,40 +163,10 @@ The v2 forms of the same two documents:
 }
 ```
 
-```json
-{
-  "schema_version": 2,
-  "kind": "reservations",
-  "pool_id": "prod-main",
-  "incarnation": "0123456789abcdef0123456789abcdef",
-  "allocations": {
-    "018f22e2-1865-7be8-9f45-35d90607d0f7": {
-      "request": {
-        "kind": "next",
-        "prefix_length": 24
-      },
-      "cidr": "10.0.0.0/24",
-      "description": "application",
-      "labels": {
-        "environment": "prod"
-      },
-      "created_at": "2026-10-29T12:30:00Z"
-    }
-  },
-  "cooldown": {
-    "mode": "strict",
-    "seconds": 86400
-  },
-  "released": {
-    "10.0.1.0/24": "2026-10-30T12:30:00Z"
-  }
-}
-```
-
 A document with an unknown `schema_version` is refused with
-`ErrUnsupportedSchema`. Clients older than this release only know v1, so they
-refuse v2 documents; see [Upgrading](#upgrading). Unknown fields are ignored
-when reading.
+`ErrUnsupportedSchema`. Clients older than strategy support only know v1 pool
+documents, and clients older than the bridge do not know v3 allocation-state
+documents; see [Upgrading](#upgrading). Unknown fields are ignored when reading.
 
 Don't edit these documents by hand. Use the CLI or the library, which keep the
 incarnations and the non-overlap invariant intact.
@@ -447,7 +415,7 @@ permission or conditional-write enforcement.
 | `backend` | `pools/` is listable and a pool document readable | | listing or reading fails |
 | `data-protection` | versioning or soft delete is on | state unknown (no permission to read it, Azurite), or a `file://` backend | both are known to be off |
 | `hierarchical-namespace` | flat namespace | unknown | Azure hierarchical namespace (Data Lake Gen2) is on |
-| `write-probe` (per pool) | conditional writes honoured, or write denied | probe skipped: no consent for an unverified backend, or reservations document missing or unreadable | the backend ignored a conditional write, or an `--expect-write`/`--expect-no-write` assertion failed |
+| `write-probe` (per pool) | conditional writes honoured, or write denied | probe skipped: no consent for an unverified backend, or allocation-state document missing or unreadable | the backend ignored a conditional write, or an `--expect-write`/`--expect-no-write` assertion failed |
 | `fragmentation` (per pool) | statistics read, index below the WARN threshold | fragmentation index >= 0.5 with capacity >= 4, or statistics unavailable (not found, unsupported schema, read error) | never |
 
 Both table and JSON output start with the textual `backend-classification` row.
@@ -468,11 +436,13 @@ An explicit false flag overrides the environment. Diagnostic construction alone
 does not grant consent for probes or ordinary commands. See
 [Supported backends](https://github.com/appvia/ipam#supported-backends).
 
-The enabled write probe sends a pool's own reservations bytes back with a version that
-can't match. A precondition failure proves you can write and that conditions
-are enforced; access denied proves you can't write. If the write succeeds, the
-backend ignores conditions, which is a FAIL. Although it sends the same bytes it
-read, it can overwrite concurrent changes on a non-enforcing backend.
+The enabled write probe sends a pool's own allocation-state bytes back with a
+version that can't match. It uses `allocations/<pool>.json` after migration and
+the legacy key only for compatibility before migration. A precondition failure
+proves you can write and that conditions are enforced; access denied proves
+you can't write. If the write succeeds, the backend ignores conditions, which
+is a FAIL. Although it sends the same bytes it read, it can overwrite
+concurrent changes on a non-enforcing backend.
 
 `--expect-write POOL` and `--expect-no-write POOL` (both repeatable) turn a
 pool's probe into an assertion. Run doctor as each identity to prove its
@@ -640,7 +610,7 @@ your environment, such as DNS TTLs and the time to clean up rules that point
 at it. Durations are whole seconds, at most `8760h` (one year). Keep them
 short where you can, for two reasons:
 
-- Every release adds a record to the pool's reservations document, and the
+- Every release adds a record to the pool's allocation-state document, and the
   record stays until its cooldown ends. A long cooldown on a busy pool makes
   that document bigger, and every write to the pool rewrites it.
 - Release and expiry times come from the clock of the client that writes the
@@ -653,7 +623,7 @@ release record.
 
 `UpdatePoolPolicy` (and so `pool update` with policy flags) makes up to two
 writes, the strategy in the pool document and then the cooldown in the
-reservations document. They aren't atomic. If the second fails, the error says
+allocation-state document. They aren't atomic. If the second fails, the error says
 so and the pool keeps the new strategy with the old cooldown; repeating the
 same update completes it.
 
@@ -827,8 +797,8 @@ before child publication, with no child documents, still needs manual recovery.
 
 If child documents remain, `CreatePool` for that ID returns `ErrConflict` with
 reason `pool_incomplete`, and `DeletePool` clears removable document residue.
-Child deletion now removes empty reservations first, releases the parent's
-carve-out, then conditionally deletes the child pool document. That final
+Child deletion now removes the empty allocation-state document first, releases
+the parent's carve-out, then conditionally deletes the child pool document. That final
 document retains the parent reference until release is confirmed. After a
 release or final-delete failure, retry `DeletePool` with a fresh context and
 client; no client-local recovery state is required. While only the pool
@@ -836,8 +806,8 @@ document remains, `GetPool` returns `ErrNotFound` and `CreatePool` reports
 `pool_incomplete`.
 
 The private deletion path validates the child ID, incarnation, parent
-association and CIDR, and rechecks that no reservations of that incarnation
-exist on each parent CAS attempt. Only this path permits release while the
+association and CIDR, and rechecks that no allocation-state document of that
+incarnation exists on each parent CAS attempt. Only this path permits release while the
 retained pool document exists. Public `Release` is unchanged: either matching
 child document blocks release with `pool_in_use`. A retry does not remove a
 replacement incarnation or extend cooldown for an already released carve-out.
@@ -849,20 +819,25 @@ markers or orphan scans. Residue keeps space reserved rather than overlapping.
 Two kinds of identity use the store:
 
 - The **platform identity** owns the pool hierarchy. It writes and deletes
-  `pools/*`, `reservations/*` and `allocations/*`, and lists the bucket.
+  `pools/*` and `allocations/*`, and lists the bucket.
 - Each **environment's deploy identity** allocates. It reads `pools/*` and
-  `reservations/*` and `allocations/*`, and may only overwrite the allocation
-  state for its own environment's pools. It never deletes: releasing an
-  allocation is an overwrite. An environment with no pools of its own is
-  read-only.
+  `allocations/*`, and may only overwrite the allocation state for its own
+  environment's pools. It never deletes: releasing an allocation is an
+  overwrite. An environment with no pools of its own is read-only.
 
 Required permissions:
 
 | Role | Needs |
 | --- | --- |
-| Platform | read, write and delete on `pools/*`, `reservations/*` and `allocations/*`; list the bucket or container |
-| Environment | read on all document prefixes; overwrite (no delete) its own legacy and migrated allocation-state documents; unconditional `s3:ListBucket` on AWS |
+| Platform | read, write and delete on `pools/*` and `allocations/*`; migration access on the legacy prefix; list the bucket or container |
+| Environment | read on all document prefixes; overwrite (no delete) its own `allocations/*` and legacy compatibility documents; unconditional `s3:ListBucket` on AWS |
 | Reader | read on all document prefixes; list |
+
+During the bridge compatibility window, these policies include the
+corresponding `reservations/*` paths described in
+[Allocations storage migration](#allocations-storage-migration). They are
+required for the bridge to distinguish a migrated store from incomplete
+cutover, and remain until a coordinated allocation-only provider release.
 
 On S3 the environment identity needs `s3:ListBucket` without a prefix
 condition. S3 answers a request for a missing key with 404 only to callers
@@ -891,7 +866,7 @@ for bucket `acme-ipam` and pools `uks-prod` and `ukw-prod`. Add
       ]
     },
     {
-      "Sid": "WriteOwnReservations",
+      "Sid": "WriteOwnAllocationState",
       "Effect": "Allow",
       "Action": ["s3:PutObject"],
       "Resource": [
@@ -911,16 +886,16 @@ for bucket `acme-ipam` and pools `uks-prod` and `ukw-prod`. Add
 }
 ```
 
-The platform policy grants `s3:GetObject`, `s3:PutObject` and
-`s3:DeleteObject` on `pools/*`, `reservations/*` and `allocations/*`, plus the
-same `BucketRead` statement.
+The bridge-era platform policy grants `s3:GetObject`, `s3:PutObject` and
+`s3:DeleteObject` on `pools/*`, `allocations/*` and the legacy
+`reservations/*` migration path, plus the same `BucketRead` statement.
 
 ### Azure role assignment for an environment
 
 Environment identities get two assignments at container scope. One is
 `Storage Blob Data Reader`. The other carries a version 2.0 condition that
-allows `blobs/write` only on the environment's own reservation or allocation
-state documents.
+allows `blobs/write` only on the environment's own allocation-state
+documents.
 `terraform-azurerm-ipam` offers two ways to grant it, chosen by
 `environment_role`:
 
@@ -945,13 +920,13 @@ that owns `uks-prod` and `ukw-prod`:
  )
  OR
  (
-  @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'reservations/uks-prod.json'
-  OR
-  @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'reservations/ukw-prod.json'
-  OR
   @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'allocations/uks-prod.json'
   OR
   @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'allocations/ukw-prod.json'
+  OR
+  @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'reservations/uks-prod.json'
+  OR
+  @Resource[Microsoft.Storage/storageAccounts/blobServices/containers/blobs:path] StringEquals 'reservations/ukw-prod.json'
  )
 )
 ```
@@ -1004,11 +979,11 @@ the old incarnation or reclaim its carve-out. It's safe to leave that space
 reserved. To reclaim it, release it by its full ID with
 `ipam alloc release <parent> pool:<child>:<incarnation>`.
 The release is refused with `pool_in_use` while that child incarnation still
-has a pool or reservations document.
+has a pool or allocation-state document.
 
 > **Warning: releasing a `pool:<child>:<incarnation>` carve-out is unsafe while
 > a `CreatePool` for that child may still be running anywhere.** A creator that
-> has committed the carve-out but not yet written the child's reservations
+> has committed the carve-out but not yet written the child's allocation-state
 > document can't be detected. It would publish the child pool on the released
 > space, which the parent can then hand out again, giving overlapping
 > networks. Release a leaked carve-out only once you're sure no create for that

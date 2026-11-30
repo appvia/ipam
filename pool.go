@@ -45,7 +45,7 @@ func allocationsKey(poolID string) string  { return allocationsPrefix + poolID +
 //
 // Every call generates a fresh incarnation and writes it only with
 // CreateIfAbsent: first the parent carve-out pool:<child>:<incarnation> (child
-// pools only), then the empty reservations document, and last the pool
+// pools only), then the empty allocation-state document, and last the pool
 // document, which publishes the pool. A pool is usable only when both
 // documents exist with the same incarnation. CreatePool never adopts or
 // rewrites documents it did not create in this call, so a stale or losing
@@ -843,7 +843,7 @@ func (client *Client) UpdatePoolMetadata(
 // explicit. It makes up to two independent compare-and-swap writes and changes
 // no other field: (1) if the strategy differs, pools/<id>.json is rewritten
 // (v1 for lowest, v2 otherwise); (2) if the cooldown differs,
-// reservations/<id>.json is rewritten. Turning the cooldown off clears every
+// authoritative allocation-state document is rewritten. Turning the cooldown off clears every
 // release record, so the document becomes v1; changing only the duration keeps
 // the existing records' expiry times. Expired records are pruned on write.
 //

@@ -24,12 +24,13 @@ import (
 
 // doctorHappyPath creates pool p through the CLI, runs
 // 'ipam doctor --expect-write p' and asserts a PASS write probe and an
-// unchanged reservations ETag.
+// unchanged allocations ETag.
 func doctorHappyPath(t *testing.T, backend string, etag func() string, wantProtection string) {
 	t.Helper()
 
 	h := &harness{t: t, backend: backend, env: map[string]string{}, open: openClient}
 	h.ok("pool", "create", "p", "--cidr", "10.0.0.0/16")
+	h.ok("migrate", "allocations", "--confirm-no-legacy-writers")
 
 	before := etag()
 
@@ -51,7 +52,7 @@ func doctorHappyPath(t *testing.T, backend string, etag func() string, wantProte
 	}
 
 	if after := etag(); after != before {
-		t.Fatalf("reservations ETag changed: %s -> %s", before, after)
+		t.Fatalf("allocations ETag changed: %s -> %s", before, after)
 	}
 }
 
@@ -88,11 +89,11 @@ func TestDoctorAzurite(t *testing.T) {
 		t.Fatalf("enable soft delete: %v", err)
 	}
 
-	blob := containerClient.NewBlobClient("doctor/reservations/p.json")
+	blob := containerClient.NewBlobClient("doctor/allocations/p.json")
 	etag := func() string {
 		props, err := blob.GetProperties(ctx, nil)
 		if err != nil {
-			t.Fatalf("get reservations properties: %v", err)
+			t.Fatalf("get allocations properties: %v", err)
 		}
 
 		return string(*props.ETag)
@@ -138,10 +139,10 @@ func TestDoctorS3Emulator(t *testing.T) {
 	prefix := "doctor-" + uuid.NewString()
 	etag := func() string {
 		out, err := client.HeadObject(ctx, &s3.HeadObjectInput{
-			Bucket: aws.String(bucket), Key: aws.String(prefix + "/reservations/p.json"),
+			Bucket: aws.String(bucket), Key: aws.String(prefix + "/allocations/p.json"),
 		})
 		if err != nil {
-			t.Fatalf("head reservations: %v", err)
+			t.Fatalf("head allocations: %v", err)
 		}
 
 		return aws.ToString(out.ETag) + " " + aws.ToString(out.VersionId)

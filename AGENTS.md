@@ -23,7 +23,7 @@ ipam/
 |------|----------|-------|
 | Client options, retry/backoff, per-pool mutex | `client.go` | defaults: 8 attempts, 10ms base, 250ms cap |
 | Pool create/delete/update, incarnations, residue | `pool.go`, `doc.go` | `doc.go` is the design contract; read it first |
-| Allocate/Release/update allocation | `allocation.go` | CAS on `reservations/<id>.json` is the linearization point |
+| Allocate/Release/update allocation | `allocation.go` | CAS on the authoritative `allocations/<id>.json` is the linearization point after migration |
 | Backend URL grammar | `open.go` (`OpenStorage`, `parseOpenURL`) | security boundary, see ANTI-PATTERNS |
 | Sentinels, `OpError{Op,Pool,ID,Reason,Err}` | `errors.go` | Reasons: `contention`, `pool_incomplete`, `pool_exists`, ... |
 | ID/CIDR canonicalisation | `canonical.go`, `validate.go` | pool ID `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`; alloc IDs UUIDv7 |
@@ -43,14 +43,14 @@ Centrality unmeasured (gopls not used); roles from source.
 | `storagetest.Run` | func | `storage/storagetest/contract.go` | backend contract suite |
 
 ## CONVENTIONS
-- Two docs per pool: `pools/<id>.json` + `reservations/<id>.json`, same random 16-byte hex `incarnation`; usable only when both exist with equal incarnations. Mismatch on every attempt -> `pool_incomplete` (wraps `ErrNotFound`).
-- Child pool create order: parent carve-out (`pool:<child>:<incarnation>`) -> child reservations -> child pool doc. `CreatePool` only ever `CreateIfAbsent`s and never adopts a doc it did not write; `DeletePool` clears all residue shapes; it never scans for abandoned carve-outs.
+- Two docs per pool: `pools/<id>.json` + `allocations/<id>.json`, same random 16-byte hex `incarnation`; bridge reads use the legacy `reservations/<id>.json` key before explicit migration. Usable only when exactly one authoritative allocation-state document exists and matches the pool incarnation. Mismatch on every attempt -> `pool_incomplete` (wraps `ErrNotFound`); both keys -> migration conflict.
+- Child pool create order: parent carve-out (`pool:<child>:<incarnation>`) -> child allocation-state document -> child pool doc. Before migration the bridge keeps the legacy `reservations` key for compatibility. `CreatePool` only ever `CreateIfAbsent`s and never adopts a doc it did not write; `DeletePool` clears all residue shapes; it never scans for abandoned carve-outs.
 - Retry loop: read version -> mutate -> `PutIfMatch`/`DeleteIfMatch`; `ErrPreconditionFailed` -> re-read + full-jitter backoff (`waitRetry`); exhaustion -> `contentionError`.
 - `storage.ErrUnknownOutcome` (request may have landed): treat like a conflict but FIRST re-read and check whether our own write landed (allocation ID / incarnation / metadata equality). Never treat it as success or as a plain failure.
 - In-process per-pool mutex (`poolLock`) is only a contention optimisation; correctness must hold with `withoutPoolLocks()` (model tests run both ways).
 - Long-lived callers (Terraform provider, services): `WithMaxAttempts(0)` + `context.WithTimeout`; default 8 attempts can surface transient `pool_incomplete` on concurrent same-spec creates.
-- Documents carry `schema_version` 1 or 2, chosen per document on every write; any other value -> `ErrUnsupportedSchema`, missing -> invalid document. Pool doc: v1 iff strategy is `lowest`, else v2 with `strategy`. Reservations doc: v1 iff no cooldown and no release records, else v2 with `cooldown` (`mode`, whole `seconds`) and `released` (CIDR -> expiry, writer's clock; expired records pruned on write). v1 bytes of lowest/no-cooldown pools must stay unchanged. A new schema needs a new codec branch + `internal/document/testdata/*_vN.json`, never a silent reinterpretation.
-- `UpdatePoolPolicy` = up to two non-atomic CAS writes (pool doc, then reservations doc); repeating the call completes a partial update. `--no-cooldown` clears all release records.
+- Documents validate `schema_version`; missing is invalid and unknown values -> `ErrUnsupportedSchema`. Pool doc: v1 iff strategy is `lowest`, else v2 with `strategy`. Migrated allocation-state doc: v3 with kind `allocations`, `cooldown` (nullable) and `released`; the bridge's legacy reservations doc uses v1 iff no cooldown/release records, else v2. v1 bytes of lowest/no-cooldown pools must stay unchanged. A new schema needs a new codec branch + `internal/document/testdata/*_vN.json`, never a silent reinterpretation.
+- `UpdatePoolPolicy` = up to two non-atomic CAS writes (pool doc, then the authoritative allocation-state doc); repeating the call completes a partial update. `--no-cooldown` clears all release records.
 - `ListPools` returns partial results plus `*UnsupportedPoolsError` for pools it can't decode.
 - Every file starts with the `Copyright 2026 Appvia Ltd.` / `SPDX-License-Identifier: Apache-2.0` header (goheader lint). `wsl_v5` is on: blank lines around blocks/returns.
 - Errors wrap with `%w` and keep sentinel identity; `errors.Join` for multi-cause.

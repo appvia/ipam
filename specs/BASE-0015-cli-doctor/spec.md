@@ -32,7 +32,7 @@ As an IPAM operator, I run `ipam doctor` against my configured backend to check 
 
 ### Journey 2 - Verify an identity's pool grants (Priority: P2)
 
-As an access administrator, I repeat `--expect-write POOL` and `--expect-no-write POOL` to describe the grants an identity should have. Doctor checks those expectations against existing reservations documents without creating or deleting diagnostic objects.
+As an access administrator, I repeat `--expect-write POOL` and `--expect-no-write POOL` to describe the grants an identity should have. Doctor checks those expectations against the authoritative allocation-state documents without creating or deleting diagnostic objects.
 
 **Why this priority**: The administrator can verify both an intended grant and an intended denial without allocating address space.
 
@@ -112,10 +112,10 @@ As a pool operator, I inspect each pool's fragmentation row to distinguish free 
 - **AC-22**: **Given** the pool listing succeeds but the sampled pool document cannot be read, **When** doctor checks the backend, **Then** the backend check is `FAIL` and the command exits `6`.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorUnreadablePoolDocumentFails`.
 
-- **AC-23**: **Given** a selected pool's reservations document is absent or unreadable, including a pool named by `--expect-write`, **When** doctor attempts its write probe, **Then** that probe is skipped with `WARN` and no write to that pool; with no failed checks, the report result is `warn` and the exit code is `0`.
+- **AC-23**: **Given** a selected pool's authoritative allocation-state document is absent or unreadable, including a pool named by `--expect-write`, **When** doctor attempts its write probe, **Then** that probe is skipped with `WARN` and no write to that pool; with no failed checks, the report result is `warn` and the exit code is `0`.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorUnreadableReservationsWarnsWithoutWriting` covers unreadable pool `p` and absent expected pool `q`.
 
-- **AC-24**: **Given** a backend accepts the probe's deliberately non-matching conditional write, **When** doctor probes a readable reservations document, **Then** the write-probe check is `FAIL`, its detail identifies ignored conditional writes, the command exits `6`, and stderr reports the failed-check count as specified in AC-18.
+- **AC-24**: **Given** a backend accepts the probe's deliberately non-matching conditional write, **When** doctor probes a readable allocation-state document, **Then** the write-probe check is `FAIL`, its detail identifies ignored conditional writes, the command exits `6`, and stderr reports the failed-check count as specified in AC-18.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorFailsWhenConditionalWritesAreIgnored`; stderr count and exact text are not asserted; see AC-18 (UNTESTED).
 
 - **AC-25**: **Given** a conditional-write probe returns an error other than a version-precondition failure or access denial, **When** doctor classifies that probe, **Then** the write-probe check is `FAIL` and the command exits `6`.
@@ -151,7 +151,7 @@ As a pool operator, I inspect each pool's fragmentation row to distinguish free 
 - **AC-35**: **Given** report output cannot be written, **When** doctor renders JSON or flushes and completes its table, **Then** the command exits `1` with the output error on stderr, even when the report contains `FAIL` checks; the output error takes precedence over the failed-check exit code `6`.
   - Evidence: UNTESTED (behaviour in `cmd/ipam/doctor.go` `printDoctor`, `doctorCommand` and `cmd/ipam/main.go` `runCLI`, `exitCode`; common error handling is owned by BASE-0014 cli).
 
-- **AC-36**: **Given** a pool-listing, sampled pool-read, inspection, non-not-found reservations-read or unexpected probe error occurs, **When** doctor reports that check, **Then** the detail identifies the failed operation and includes the underlying error message; this differs from the error-class-only fragmentation diagnostics.
+- **AC-36**: **Given** a pool-listing, sampled pool-read, inspection, non-not-found allocation-state-read or unexpected probe error occurs, **When** doctor reports that check, **Then** the detail identifies the failed operation and includes the underlying error message; this differs from the error-class-only fragmentation diagnostics.
   - Evidence: UNTESTED (message construction in `cmd/ipam/doctor.go` `checkBackend`, `checkProtection`, `probeWrite`).
 
 - **AC-37**: **Given** the backend check fails while listing pools or reading the sampled pool document, **When** doctor finishes the diagnosis, **Then** the report contains only the `backend` check with status `FAIL` and result `fail`; no data-protection, hierarchical-namespace, write-probe or fragmentation rows are emitted, backend inspection is skipped, and no writes are attempted.
