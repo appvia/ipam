@@ -14,7 +14,7 @@ A library caller uses `Client.Allocate` with an `AllocationSpec` to reserve a CI
 
 **Why this priority**: Reserving non-overlapping address space is the primary purpose of the allocation API.
 
-### Journey 2 - Inspect and annotate reservations (Priority: P2)
+### Journey 2 - Inspect and annotate allocations (Priority: P2)
 
 A library caller retrieves an allocation with `GetAllocation`, inventories a pool with `ListAllocations`, and changes an allocation's description and labels with `UpdateAllocationMetadata` without changing its network or identity.
 
@@ -74,9 +74,9 @@ These criteria assume a usable pool, valid caller inputs, and a live context unl
   - Evidence: UNTESTED (public exhaustion mapping in `allocation.go` `mapAllocatorError` and availability checks in `internal/alloc/alloc.go` `Select`)
 - **AC-21**: **Given** an allocation ID in the reserved `pool:` namespace, **When** a caller uses it with public `Allocate` or `UpdateAllocationMetadata`, **Then** the call fails with `ErrInvalidArgument`; these APIs do not create or edit carve-outs.
   - Evidence: UNTESTED (behaviour in `allocation.go` `allocateWithStatus` and `UpdateAllocationMetadata`)
-- **AC-22**: **Given** a carve-out whose child still has either a pool document or a reservations document with the carve-out's incarnation, **When** a caller attempts to release the carve-out, **Then** release fails; see BASE-0006 error-contract AC-22 for the reason string and sentinel identity.
+- **AC-22**: **Given** a carve-out whose child still has either a pool document or an allocation-state document with the carve-out's incarnation, **When** a caller attempts to release the carve-out, **Then** release fails; see BASE-0006 error-contract AC-22 for the reason string and sentinel identity.
   - Evidence: UNTESTED (behaviour in `allocation.go` `release` and `childIncarnationExists`; child ownership is defined in BASE-0001 pool-lifecycle)
-- **AC-23**: **Given** a carve-out in a usable parent pool, no child creation still running, and no child pool document or reservations document with that carve-out's incarnation, **When** an operator releases the reserved allocation ID, **Then** release removes the orphaned carve-out, including when remaining child documents belong to a different incarnation.
+- **AC-23**: **Given** a carve-out in a usable parent pool, no child creation still running, and no child pool document or allocation-state document with that carve-out's incarnation, **When** an operator releases the reserved allocation ID, **Then** release removes the orphaned carve-out, including when remaining child documents belong to a different incarnation.
   - Evidence: UNTESTED (behaviour and documented recovery precondition in `allocation.go` `Release`, `release`, and `childIncarnationExists`)
 - **AC-24**: **Given** a usable pool without the specified ordinary allocation ID, **When** a caller uses `UpdateAllocationMetadata`, **Then** the call fails with `ErrNotFound` rather than creating an allocation.
   - Evidence: UNTESTED (behaviour in `allocation.go` `UpdateAllocationMetadata`)

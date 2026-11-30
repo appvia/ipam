@@ -86,7 +86,7 @@ without replacing the pool or its live allocations.
 - **AC-15**: **Given** a release write succeeded but its response was lost, **When** release recovers and the caller later repeats release for the same allocation ID, **Then** the landed release record is retained without extending its expiry or writing the release a second time.
   - Evidence: `cooldown_test.go` `TestCooldownReleaseUnknownOutcomeKeepsLandedRecord`
 
-- **AC-16**: **Given** release records expiring at or before the client's current time, **When** an allocation, release, allocation metadata update, child creation or child deletion writes that pool's reservations document, **Then** expired records are removed, whether cooldown is disabled or strict.
+- **AC-16**: **Given** release records expiring at or before the client's current time, **When** an allocation, release, allocation metadata update, child creation or child deletion writes that pool's allocation-state document, **Then** expired records are removed, whether cooldown is disabled or strict.
   - Evidence: `cooldown_test.go` `TestCooldownEveryReservationsWritePrunesExpiredRecords` / `allocate/`, `allocate/strict`, `release/`, `release/strict`, `metadata/`, `metadata/strict`, `child create/`, `child create/strict`, `child delete/`, `child delete/strict`
 
 - **AC-17**: **Given** a released range is the only fitting space and remains in strict cooldown, **When** a caller requests it by prefix length, **Then** allocation fails; after its expiry has passed, the range can be allocated again. The error reason and sentinel are specified in BASE-0006 error-contract AC-25.
@@ -135,8 +135,8 @@ without replacing the pool or its live allocations.
 - **AC-31**: **Given** the requested pool does not exist, **When** the caller invokes `UpdatePoolPolicy` with a valid policy, **Then** the call fails with `ErrNotFound`.
   - Evidence: `updatepolicy_test.go` `TestUpdatePoolPolicyUnknownPoolIsNotFound`
 
-- **AC-32**: **Given** a valid requested policy and an existing pool document whose reservations document is absent or belongs to a different incarnation, **When** `UpdatePoolPolicy` exhausts its finite configured attempt budget without obtaining a usable pair, **Then** it fails and leaves the existing documents unchanged, including the remaining pool document when the reservations document is absent. See BASE-0006 error-contract AC-33 for the reason and sentinel.
-  - Evidence: `updatepolicy_test.go` `TestUpdatePoolPolicyRefusesOtherIncarnation` (mismatched incarnations); UNTESTED for absent reservations (behaviour in `pool.go` `readUsableDocuments`, `updatePoolStrategy`, `retryPolicyWrite`; `client.go` `contentionError`)
+- **AC-32**: **Given** a valid requested policy and an existing pool document whose allocation-state document is absent or belongs to a different incarnation, **When** `UpdatePoolPolicy` exhausts its finite configured attempt budget without obtaining a usable pair, **Then** it fails and leaves the existing documents unchanged, including the remaining pool document when the allocation-state document is absent. See BASE-0006 error-contract AC-33 for the reason and sentinel.
+  - Evidence: `updatepolicy_test.go` `TestUpdatePoolPolicyRefusesOtherIncarnation` (mismatched incarnations); UNTESTED for absent allocation state (behaviour in `pool.go` `readUsableDocuments`, `updatePoolStrategy`, `retryPolicyWrite`; `client.go` `contentionError`)
 
 - **AC-33**: **Given** both strategy and cooldown need changing, **When** the strategy change succeeds but the cooldown change fails, **Then** the pool can expose the new strategy with the old cooldown, the returned error wraps the underlying failure, and repeating the same policy update can complete the change.
   - Evidence: `updatepolicy_test.go` `TestUpdatePoolPolicyRetryCompletesPartialUpdate`
@@ -150,10 +150,10 @@ without replacing the pool or its live allocations.
 - **AC-36**: **Given** the only requested `/24` is blocked by 256 cooling `/32` ranges with distinct expiries, **When** a strict allocation fails, **Then** its reported availability time reflects the last expiry needed to free that `/24`, rounded upward to a whole second.
   - Evidence: `cooldown_expiry_test.go` `TestCooldownUntilManyExpiriesRequiresLastRecord`
 
-- **AC-37**: **Given** live reservations leave no free block large enough for a request even when cooldown is ignored, **When** selection runs with cooldown disabled, strict or fit-aware, **Then** it reports exhaustion from unavailable free space rather than classifying cooldown as the sole blocker.
+- **AC-37**: **Given** live allocations leave no free block large enough for a request even when cooldown is ignored, **When** selection runs with cooldown disabled, strict or fit-aware, **Then** it reports exhaustion from unavailable free space rather than classifying cooldown as the sole blocker.
   - Evidence: `internal/alloc/select_test.go` `TestSelect` / `exhausted before cooldown` (all three cooldown-mode table entries)
 
-- **AC-38**: **Given** the same sets of pool CIDRs, live reservations and cooling ranges, **When** their ordering changes, **Then** selection returns the same CIDR or error for each supported strategy and cooldown mode.
+- **AC-38**: **Given** the same sets of pool CIDRs, live allocations and cooling ranges, **When** their ordering changes, **Then** selection returns the same CIDR or error for each supported strategy and cooldown mode.
   - Evidence: `internal/alloc/select_test.go` `TestSelectPermutations`
 
 - **AC-39**: Withdrawn (covered by BASE-0007 document-format AC-23 and AC-33)
@@ -164,7 +164,7 @@ without replacing the pool or its live allocations.
 - **AC-41**: **Given** enabled cooldown has unexpired release records, **When** a caller changes its mode between `strict` and `fit-aware` using `UpdatePoolPolicy`, **Then** the new mode is applied while the existing records retain their absolute expiry times.
   - Evidence: UNTESTED (behaviour in `pool.go` `updatePoolCooldown`)
 
-- **AC-42**: **Given** a `best-fit` parent pool without cooldown contains `10.0.0.0/24` with live reservations for `10.0.0.128/26` and `10.0.0.224/27`, **When** a caller creates a child by requesting a `/28` and sets the child's own strategy to `lowest`, **Then** the child's range is `10.0.0.192/28`, from the parent's tightest fitting free block, rather than `10.0.0.0/28`; the parent's policy governs carving the child range, while the child's `lowest` strategy governs subsequent prefix-length allocations within the child.
+- **AC-42**: **Given** a `best-fit` parent pool without cooldown contains `10.0.0.0/24` with live allocations for `10.0.0.128/26` and `10.0.0.224/27`, **When** a caller creates a child by requesting a `/28` and sets the child's own strategy to `lowest`, **Then** the child's range is `10.0.0.192/28`, from the parent's tightest fitting free block, rather than `10.0.0.0/28`; the parent's policy governs carving the child range, while the child's `lowest` strategy governs subsequent prefix-length allocations within the child.
   - Evidence: UNTESTED (contrasting-strategy child placement in `pool.go` `createPoolAttempt`, `allocation.go` `allocateAttempt`, and `internal/alloc/alloc.go` `Select`)
 
 - **AC-43**: **Given** an enabled cooldown has both expired and unexpired release records, **When** a caller successfully changes its mode or duration using `UpdatePoolPolicy` while keeping cooldown enabled, **Then** records expiring at or before the updating client's current time are removed, while unexpired records retain their original absolute expiry times; this pruning occurs when cooldown settings change, not when identical settings are requested.
