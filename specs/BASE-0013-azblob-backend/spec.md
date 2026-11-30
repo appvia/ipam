@@ -22,7 +22,7 @@ A library caller or an operator configuring a consumer of the library supplies A
 
 ### Journey 3 - Inspect account protection settings (Priority: P2)
 
-An operator's diagnostic client calls `Inspect` to learn the account's hierarchical-namespace and soft-delete settings and whether reservation documents demonstrate blob versioning. Missing permissions leave individual properties unknown without changing the account.
+An operator's diagnostic client calls `Inspect` to learn the account's hierarchical-namespace and soft-delete settings and whether allocation-state documents demonstrate blob versioning. Missing permissions leave individual properties unknown without changing the account.
 
 **Why this priority**: Operators need to distinguish observed protection settings from settings their credentials cannot establish.
 
@@ -88,10 +88,10 @@ A developer connects to Azurite using its published development account through 
 - **AC-18**: **Given** readable account and blob-service properties, **When** a caller calls `Inspect`, **Then** its report reflects the hierarchical-namespace and soft-delete booleans as `storage.Yes` or `storage.No`, using only GET and HEAD requests.
   - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/everything readable and enabled`; `TestInspectAzureAccount/no blob has a version id: documents may predate versioning, so unknown`; `TestInspectAzureAccount/hierarchical namespace`
 
-- **AC-19**: **Given** a reservation JSON document under the configured backend prefix has a nonempty Azure version ID, **When** a caller calls `Inspect`, **Then** versioning is reported as `storage.Yes`, including when an earlier inspected reservation has no version ID.
+- **AC-19**: **Given** an allocation-state JSON document under the configured backend prefix has a nonempty Azure version ID, **When** a caller calls `Inspect`, **Then** versioning is reported as `storage.Yes`, including when an earlier inspected allocation-state document has no version ID.
   - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/everything readable and enabled`; `TestInspectAzureAccount/first document unversioned, a later one versioned`
 
-- **AC-20**: **Given** reservation documents have no version IDs, there are no reservation documents, reservation listing is denied or a reservation's properties cannot be read because access is denied, **When** a caller calls `Inspect`, **Then** versioning is `storage.Unknown`, not `storage.No`, without failing the inspection for those conditions.
+- **AC-20**: **Given** allocation-state documents have no version IDs, there are no allocation-state documents, allocation-state listing is denied or an allocation-state document's properties cannot be read because access is denied, **When** a caller calls `Inspect`, **Then** versioning is `storage.Unknown`, not `storage.No`, without failing the inspection for those conditions.
   - Evidence: `storage/azblob/inspect_test.go` `TestInspectAzureAccount/no blob has a version id: documents may predate versioning, so unknown`; `TestInspectAzureAccount/no allocations document to read`; `TestInspectAzureAccount/listing denied`; `TestInspectAzureAccount/allocations document not readable`
 
 - **AC-21**: **Given** the caller cannot read account information or blob-service properties, **When** a caller calls `Inspect`, **Then** the inaccessible hierarchical-namespace or soft-delete property is `storage.Unknown` and the inspection can still return a report.
@@ -174,16 +174,16 @@ A developer connects to Azurite using its published development account through 
 - **AC-46**: **Given** an Azure listing page fails, including after earlier successful pages, **When** `List` completes, **Then** it returns an error and no partial key list.
   - Evidence: UNTESTED (behavior in `storage/azblob/azblob.go` `Store.List`)
 
-- **AC-47**: **Given** service-property retrieval, reservation listing or reservation-property retrieval fails for a reason other than the tolerated access-denied or missing-blob conditions, **When** `Inspect` completes, **Then** it returns an error rather than a partial protection report.
+- **AC-47**: **Given** service-property retrieval, allocation-state listing or allocation-state-property retrieval fails for a reason other than the tolerated access-denied or missing-blob conditions, **When** `Inspect` completes, **Then** it returns an error rather than a partial protection report.
   - Evidence: UNTESTED (behavior in `storage/azblob/azblob.go` `Store.Inspect`, `Store.versioning`)
 
 - **AC-48**: **Given** a readable account or service response omits the hierarchical-namespace boolean, delete-retention policy or its enabled boolean, **When** a caller calls `Inspect`, **Then** the corresponding property is `storage.Unknown`.
   - Evidence: UNTESTED (behavior in `storage/azblob/azblob.go` `Store.Inspect`, `triState`)
 
-- **AC-49**: **Given** the reservation prefix contains only keys not ending in `.json`, **When** a caller calls `Inspect`, **Then** those keys are not queried for blob properties and versioning is `storage.Unknown`.
+- **AC-49**: **Given** the allocations prefix contains only keys not ending in `.json`, **When** a caller calls `Inspect`, **Then** those keys are not queried for blob properties and versioning is `storage.Unknown`.
   - Evidence: UNTESTED (behavior in `storage/azblob/azblob.go` `Store.versioning`)
 
-- **AC-50**: **Given** a listed reservation JSON blob disappears before its properties are read, **When** Azure returns `BlobNotFound` for that read, **Then** `Inspect` reports versioning as `storage.Unknown` without failing.
+- **AC-50**: **Given** a listed allocation-state JSON blob disappears before its properties are read, **When** Azure returns `BlobNotFound` for that read, **Then** `Inspect` reports versioning as `storage.Unknown` without failing.
   - Evidence: UNTESTED (behavior in `storage/azblob/azblob.go` `Store.versioning`)
 
 - **AC-51**: **Given** authentication settings pass the backend's source-selection checks but credential construction rejects them, **When** `AuthConfig.Credential` returns, **Then** it returns a contextual error preserving the underlying credential-construction error and does not match `azblob.ErrInvalidArgument`.

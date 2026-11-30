@@ -44,7 +44,7 @@ As a pool operator, I inspect each pool's fragmentation row to distinguish free 
 
 ## Acceptance criteria *(mandatory)*
 
-- **AC-1**: **Given** an otherwise healthy backend, a readable and writable pool whose fragmentation statistics do not trigger a warning, and conditional writes that are honoured, **When** an operator runs `doctor --expect-write POOL -o json`, **Then** the report has result `pass`, the backend, data-protection, hierarchical-namespace and pool write-probe checks are `PASS`, the exit code is `0`, and the reservations bytes and version remain unchanged.
+- **AC-1**: **Given** an otherwise healthy backend, a readable and writable pool whose fragmentation statistics do not trigger a warning, and conditional writes that are honoured, **When** an operator runs `doctor --expect-write POOL -o json`, **Then** the report has result `pass`, the backend, data-protection, hierarchical-namespace and pool write-probe checks are `PASS`, the exit code is `0`, and the authoritative allocation-state bytes and version remain unchanged.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorHealthyBackendPassesWithoutChangingData`; `cmd/ipam/doctor_integration_test.go` `TestDoctorAzurite`, `TestDoctorS3Emulator` additionally assert unchanged cloud object versions and passing write probes.
 
 - **AC-2**: **Given** otherwise non-failing checks and a readable pool whose actual write permission matches `--expect-write POOL` or `--expect-no-write POOL`, **When** doctor probes that pool, **Then** its write-probe check is `PASS` with detail `write allowed; conditional writes honoured` for expected write access or `write denied` for expected write denial, and the command exits `0`.
@@ -53,7 +53,7 @@ As a pool operator, I inspect each pool's fragmentation row to distinguish free 
 - **AC-3**: **Given** a readable pool whose actual write permission contradicts `--expect-write POOL` or `--expect-no-write POOL`, **When** doctor probes that pool, **Then** its write-probe check is `FAIL` with detail `write denied, but --expect-write was given` for denied expected access or `write allowed, but --expect-no-write was given` for allowed unexpected access, and the command exits `6`.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorWriteExpectations/denied but write expected`, `TestDoctorWriteExpectations/writable but no write expected`; `cmd/ipam/doctor_wire_test.go` `TestProbeWriteSendsWellFormedETag/azblob/reader expect-write`, `TestProbeWriteSendsWellFormedETag/s3/contributor expect-no-write` assert the exact details.
 
-- **AC-4**: **Given** otherwise non-failing checks, readable reservations and an identity denied write access to a pool with no explicit permission expectation, **When** doctor probes that pool, **Then** the write-probe check is `PASS` with detail `write denied` and the command exits `0`; write denial alone is not a failed diagnosis.
+- **AC-4**: **Given** otherwise non-failing checks, a readable authoritative allocation-state document and an identity denied write access to a pool with no explicit permission expectation, **When** doctor probes that pool, **Then** the write-probe check is `PASS` with detail `write denied` and the command exits `0`; write denial alone is not a failed diagnosis.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorWriteExpectations/denied without expectation`; `cmd/ipam/doctor_wire_test.go` `TestProbeWriteSendsWellFormedETag/s3/reader` asserts the exact detail.
 
 - **AC-5**: **Given** backend inspection reports either versioning or soft delete enabled, **When** doctor checks data protection, **Then** the data-protection check is `PASS`.
@@ -113,7 +113,7 @@ As a pool operator, I inspect each pool's fragmentation row to distinguish free 
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorUnreadablePoolDocumentFails`.
 
 - **AC-23**: **Given** a selected pool's authoritative allocation-state document is absent or unreadable, including a pool named by `--expect-write`, **When** doctor attempts its write probe, **Then** that probe is skipped with `WARN` and no write to that pool; with no failed checks, the report result is `warn` and the exit code is `0`.
-  - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorUnreadableReservationsWarnsWithoutWriting` covers unreadable pool `p` and absent expected pool `q`.
+  - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorUnreadableAllocationsWarnsWithoutWriting` covers unreadable pool `p` and absent expected pool `q`.
 
 - **AC-24**: **Given** a backend accepts the probe's deliberately non-matching conditional write, **When** doctor probes a readable allocation-state document, **Then** the write-probe check is `FAIL`, its detail identifies ignored conditional writes, the command exits `6`, and stderr reports the failed-check count as specified in AC-18.
   - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorFailsWhenConditionalWritesAreIgnored`; stderr count and exact text are not asserted; see AC-18 (UNTESTED).
