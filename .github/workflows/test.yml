@@ -63,8 +63,27 @@ jobs:
           install_args: go node jq npm:azurite go:github.com/minio/minio
       - name: Start emulators and probe
         run: |
-          bash scripts/emulators/start-azurite.sh
+          AZURE_STORAGE_CONNECTION_STRING="$(bash scripts/emulators/start-azurite.sh)"
           bash scripts/emulators/start-s3.sh
           go run ./scripts/emulators/probe
+          S3_ENDPOINT="$(jq -r .endpoint "${IPAM_EMULATOR_STATE_DIR:-${TMPDIR:-/tmp}/ipam-emulators}/s3.json")"
+          S3_BUCKET="$(jq -r .bucket "${IPAM_EMULATOR_STATE_DIR:-${TMPDIR:-/tmp}/ipam-emulators}/s3.json")"
+          test -n "$AZURE_STORAGE_CONNECTION_STRING"
+          test -n "$S3_ENDPOINT"
+          test -n "$S3_BUCKET"
+          printf '%s\n' \
+            "AZURE_STORAGE_CONNECTION_STRING=$AZURE_STORAGE_CONNECTION_STRING" \
+            "IPAM_TEST_S3_ENDPOINT=$S3_ENDPOINT" \
+            "IPAM_TEST_S3_BUCKET=$S3_BUCKET" \
+            "IPAM_TEST_S3_SKIP_CONDITIONAL_DELETE=1" \
+            "AWS_ACCESS_KEY_ID=minioadmin" \
+            "AWS_SECRET_ACCESS_KEY=minioadmin" \
+            "AWS_REGION=us-east-1" >>"$GITHUB_ENV"
       - name: Integration tests
-        run: make test-integration
+        run: |
+          env -u AZURE_STORAGE_CONNECTION_STRING \
+              -u IPAM_TEST_S3_ENDPOINT -u IPAM_TEST_S3_BUCKET \
+              -u IPAM_TEST_S3_SKIP_CONDITIONAL_DELETE \
+              -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_REGION \
+              make test-integration
+          go test -tags integration ./storage/azblob ./storage/s3 -count=1 -v
