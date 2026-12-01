@@ -28,7 +28,7 @@ As a library caller, I use the optional inspection interface to distinguish enab
 
 ### Journey 4 - Check a backend against the reusable contract (Priority: P2)
 
-As a backend implementer, I provide a factory for isolated stores to the reusable contract suite. The suite checks observable read, conditional-write, delete, listing and concurrent-write behavior. For an emulator known to ignore conditional deletes, I can supply a reason to skip the affected checks.
+As a backend implementer, I provide a factory for isolated stores to the reusable contract suite. The suite checks observable read, conditional-write, delete, listing and concurrent-write behavior, including concurrent creation, put-versus-delete races, the wildcard version `"*"` and keys with special characters. For an emulator known to ignore conditional deletes, I can supply a reason to skip the affected checks.
 
 **Why this priority**: A shared suite gives backend implementers the same behavioral checks without duplicating them.
 
@@ -128,6 +128,21 @@ As a backend implementer, I provide a factory for isolated stores to the reusabl
 - **AC-31**: **Given** an existing in-memory object, **When** a second `CreateIfAbsent` for that key fails, **Then** the original bytes and version remain unchanged.
   - Evidence: UNTESTED (behavior in `storage/memory/memory.go` `CreateIfAbsent`; the test cited by AC-3 checks the error but does not read the object afterward).
 
+- **AC-32**: **Given** a key that does not exist and several writers released together, **When** they concurrently invoke `CreateIfAbsent` for that key with different bytes, **Then** exactly one call succeeds, every other writer receives an error matching `storage.ErrPreconditionFailed`, and a subsequent `Get` returns the winning writer's bytes and the version its creation returned.
+  - Evidence: UNTESTED (to be added to `storage/storagetest/contract.go` `RunWithOptions`).
+
+- **AC-33**: **Given** an existing object and its current version, **When** one caller invokes `PutIfMatch` and another invokes `DeleteIfMatch` concurrently with that version, **Then** exactly one call succeeds; a losing `DeleteIfMatch` fails with an error matching `storage.ErrPreconditionFailed`, a losing `PutIfMatch` fails with an error matching `storage.ErrNotFound` or `storage.ErrPreconditionFailed` without recreating the key, and a subsequent `Get` returns the replacement bytes and the version `PutIfMatch` returned if the put won, or fails with `storage.ErrNotFound` if the delete won.
+  - Evidence: UNTESTED (to be added to `storage/storagetest/contract.go` `RunWithOptions`).
+
+- **AC-34**: **Given** an existing object, **When** a caller supplies the version `"*"` to `PutIfMatch` or `DeleteIfMatch`, **Then** each call fails with an error matching `storage.ErrPreconditionFailed` and a subsequent `Get` returns the original bytes and version; `"*"` is never treated as a match for any version.
+  - Evidence: `storage/memory/memory_test.go` `TestMemoryContract/AC-18 wildcard version preserves the object` and `storage/local/local_test.go` `TestLocalContract/AC-18 wildcard version preserves the object` (defined in `storage/storagetest/contract.go` `RunWithOptions`; the subtest name cites BASE-0012 AC-18).
+
+- **AC-35**: **Given** a key that every backend accepts but that contains a space, a nested `/` segment, the characters `%`, `+`, `#`, `&` and `=`, and a non-ASCII letter (for example `pools/a b%2F+#&=é`), **When** a caller creates it, reads it, replaces it with its current version, lists a prefix of it and deletes it with its current version, **Then** every operation addresses the same literal key: `Get` returns the stored bytes and version, `List` returns the key exactly as written and no other key, and after deletion `Get` fails with an error matching `storage.ErrNotFound`.
+  - Evidence: UNTESTED (to be added to `storage/storagetest/contract.go` `RunWithOptions`).
+
+- **AC-36**: **Given** the contract cases in AC-32 to AC-35, **When** each backend's existing contract test runs (memory and local in the default unit run; S3 and Azure Blob against an in-process fake or a local emulator such as MinIO or Azurite), **Then** every case runs for that backend, except that the AC-33 case is skipped with the `Options.SkipConditionalDelete` reason in its skip message when that option is set; no other option skips them, the concurrent cases release their writers with a barrier rather than sleeps, and the unit run makes no real cloud calls.
+  - Evidence: UNTESTED (to be added to `storage/storagetest/contract.go` `RunWithOptions` and the backend contract runners in `storage/memory/memory_test.go`, `storage/local/local_test.go`, `storage/s3` and `storage/azblob`).
+
 ## Non-functional requirements *(mandatory)*
 
 - None enforced in code.
@@ -139,7 +154,7 @@ As a backend implementer, I provide a factory for isolated stores to the reusabl
 - **Storage error**: A caller-visible classification for a missing object, failed write condition, denied access or unknown conditional-operation outcome. Callers identify the relevant sentinel through error matching.
 - **Protection report (`storage.Info`)**: Independent versioning, soft-delete and hierarchical-namespace properties, each expressed as `Unknown`, `Yes` or `No`. `No` means disabled or unsupported; `Unknown` means the property could not be determined.
 - **Access-propagation retry context**: A context carrying an explicit opt-in that supporting backends can query. The marker does not itself execute or schedule retries.
-- **Contract-suite options**: Configuration for a backend implementer's tests, including an optional reason for skipping the two checks requiring rejection of stale or missing conditional-delete versions.
+- **Contract-suite options**: Configuration for a backend implementer's tests, including an optional reason for skipping the checks requiring rejection of stale or missing conditional-delete versions (the two in AC-15 and the put-versus-delete race in AC-33).
 - **In-memory store**: A process-local, concurrency-safe implementation constructed with `memory.New`. It keeps current objects without retaining overwritten or deleted contents for recovery.
 
 ## Out of scope *(mandatory)*
