@@ -599,23 +599,25 @@ func TestUnknownOutcome(t *testing.T) {
 			}
 		}
 
-		t.Run("empty version is rejected without sending", func(t *testing.T) {
+		t.Run("AC-18 unusable versions are rejected without sending", func(t *testing.T) {
 			t.Parallel()
 
 			fake := newFake(t, ok(`"e"`))
 			store := newStore(t, fake.server.URL, "")
 
-			_, putErr := store.PutIfMatch(t.Context(), "k", []byte("d"), "")
-			delErr := store.DeleteIfMatch(t.Context(), "k", "")
+			for _, version := range []storage.Version{"", "*"} {
+				_, putErr := store.PutIfMatch(t.Context(), "k", []byte("d"), version)
+				delErr := store.DeleteIfMatch(t.Context(), "k", version)
 
-			for _, err := range []error{putErr, delErr} {
-				if !errors.Is(err, storage.ErrPreconditionFailed) || errors.Is(err, storage.ErrUnknownOutcome) {
-					t.Fatalf("error = %v, want %v", err, storage.ErrPreconditionFailed)
+				for _, err := range []error{putErr, delErr} {
+					if !errors.Is(err, storage.ErrPreconditionFailed) || errors.Is(err, storage.ErrUnknownOutcome) {
+						t.Fatalf("version %q error = %v, want %v", version, err, storage.ErrPreconditionFailed)
+					}
 				}
 			}
 
 			if got := fake.count(); got != 0 {
-				t.Fatalf("requests = %d, want 0 (an empty If-Match would be an unconditional write)", got)
+				t.Fatalf("requests = %d, want 0 (an unusable If-Match could weaken the precondition)", got)
 			}
 		})
 	})
