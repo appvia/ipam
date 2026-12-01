@@ -24,6 +24,8 @@ Platform teams can create top-level IPv4 or IPv6 pools in the same store whose a
 - Correctness must use storage conditional writes only; locks and leases must not be the correctness mechanism.
 - Preserve existing canonicalisation and pool lifecycle conventions for CIDRs and pool incarnations.
 - Document the behaviour beside the existing pool CIDR documentation.
+- The shared overlap coordination for a store must exist even if no root pools have been created yet.
+- The coordination design must remain compatible with future support for adding or removing prefixes from pools.
 
 ## Out of scope
 
@@ -40,6 +42,8 @@ Platform teams can create top-level IPv4 or IPv6 pools in the same store whose a
 - **ASM-4**: Compare only roots in the same store and address family; child pools and pools in other stores or address families are not included.
 - **ASM-5**: Existing pool canonicalisation and lifecycle conventions remain unchanged, and callers receive a distinguishable public conflict reason for an overlap rejection.
 - **ASM-6**: The provider documentation describes the create-time rule, while `ipam doctor` remains available to detect pre-existing overlap and any registry inconsistency.
+- **ASM-7**: A store that has no root-pool coordination document creates that document when the first root pool is created, rather than treating an absent document as an error or skipping overlap prevention.
+- **ASM-8**: The root-pool coordination design records or indexes prefix membership in a form that future prefix additions and removals can update consistently, so this requirement does not introduce a coordination structure that must be discarded for that future capability.
 
 ## Open questions *(blockers only, at most 3)*
 
