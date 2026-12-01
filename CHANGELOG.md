@@ -13,9 +13,13 @@ All notable changes to this project are documented here. The format follows
   `ipam migrate allocations --confirm-no-legacy-writers` command. The bridge
   release reads either form, writes the authoritative form, and refuses a pool
   while both keys exist. Deploy the matching library, CLI and Terraform
-  provider together; independent or lazy provider upgrades are unsafe. Stop
-  every pre-bridge writer before migration, verify the complete report, then
-  resume only with the coordinated provider release.
+  provider together; independent or lazy provider upgrades are unsafe. The
+  release order is: deploy the bridge release everywhere, stop every
+  pre-bridge writer, run and verify the migration report, then deploy the
+  coordinated provider release and resume workloads. The bridge-era policies
+  retain legacy-read access until a later allocation-only provider release.
+  Stop all writers and restore verified object versions before any rollback;
+  never run old clients against a migrated store or while both keys exist.
 
 - **Breaking change:** URL-based opening now refuses unverified custom endpoints
   by default. Restore access with `--allow-unverified-backend`,

@@ -151,7 +151,7 @@ As a library caller or storage operator, I want a document with an unsupported v
   - Evidence: `migration_test.go` `TestMigrateAllocationsPreviousReleaseStore` and `TestMigrateAllocationsCrossVersionSafety`; `migration.go` `Client.MigrateAllocations`; `cmd/ipam/commands.go` `migrate allocations`.
 
 - **AC-41**: **Given** a migrated store, **When** doctor or backend inspection runs, **Then** it reads and probes `allocations/<pool-id>.json`, and the repository's docs and tests use the allocations name; `reservations/` appears only as migration input, legacy fixtures or compatibility notes.
-  - Evidence: UNTESTED until appvia/ipam#110 updates doctor, docs and tests.
+  - Evidence: `cmd/ipam/doctor_test.go` `TestDoctorAC41ProbesAuthoritativeAllocationState` and `storage/azblob/inspect_test.go` `TestInspectAzureAccount`; `README.md`, `AGENTS.md` and the access-policy examples use `allocations/` for the migrated operational path.
 
 ## Non-functional requirements *(mandatory)*
 

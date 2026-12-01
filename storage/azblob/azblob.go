@@ -411,14 +411,14 @@ func (s *Store) List(ctx context.Context, prefix string) ([]string, error) {
 	return keys, nil
 }
 
-// reservationsPrefix is where the ipam client keeps reservations documents;
-// Inspect reads one of them to detect blob versioning.
-const reservationsPrefix = "reservations/"
+// allocationsPrefix is where migrated allocation-state documents live; Inspect
+// reads one of them to detect blob versioning.
+const allocationsPrefix = "allocations/"
 
 // Inspect reports the account's hierarchical namespace (GetAccountInfo), blob
 // soft delete (blob service properties) and blob versioning. Versioning is
 // configured through Azure Resource Manager and is not visible to data-plane
-// roles, so it is detected from data access: if any reservations document's
+// roles, so it is detected from data access: if any allocations document's
 // properties carry an x-ms-version-id, versioning is on. Without one it is
 // storage.Unknown, never No, because documents that predate versioning have no
 // version id. Every request is a read; a property the caller may not read is
@@ -453,7 +453,7 @@ func (s *Store) Inspect(ctx context.Context) (storage.Info, error) {
 }
 
 func (s *Store) versioning(ctx context.Context) (storage.TriState, error) {
-	keys, err := s.List(ctx, reservationsPrefix)
+	keys, err := s.List(ctx, allocationsPrefix)
 	if errors.Is(err, storage.ErrAccessDenied) {
 		return storage.Unknown, nil
 	}

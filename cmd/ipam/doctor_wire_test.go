@@ -33,8 +33,8 @@ var wellFormedETag = regexp.MustCompile(`^(W/)?"[\x21\x23-\x7E\x80-\xFF]*"$`)
 var azureETag = regexp.MustCompile(`^"0x[0-9A-Fa-f]+"$`)
 
 const (
-	fakeETag     = `"0x8DE0123456789AB"`
-	reservations = `{"reservations":[]}`
+	fakeETag        = `"0x8DE0123456789AB"`
+	allocationState = `{"allocations":[]}`
 )
 
 // conditionalFake models the order in which real Azure Blob Storage (and,
@@ -45,6 +45,7 @@ const (
 type conditionalFake struct {
 	wellFormed *regexp.Regexp
 	authorized bool
+	notFound   func(http.ResponseWriter)
 	forbidden  func(http.ResponseWriter)
 	refused    func(http.ResponseWriter)
 
@@ -56,12 +57,17 @@ type conditionalFake struct {
 func (f *conditionalFake) serve(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
+		if strings.Contains(r.URL.Path, "/reservations/") {
+			f.notFound(w)
+			return
+		}
+
 		w.Header().Set("ETag", fakeETag)
 		w.Header().Set("Last-Modified", time.Now().UTC().Format(http.TimeFormat))
-		w.Header().Set("Content-Length", fmt.Sprint(len(reservations)))
+		w.Header().Set("Content-Length", fmt.Sprint(len(allocationState)))
 		w.Header().Set("x-ms-blob-type", "BlockBlob")
 		w.WriteHeader(http.StatusOK)
-		_, _ = io.WriteString(w, reservations)
+		_, _ = io.WriteString(w, allocationState)
 	case http.MethodPut:
 		ifMatch := r.Header.Get("If-Match")
 
@@ -197,6 +203,7 @@ func TestProbeWriteSendsWellFormedETag(t *testing.T) {
 	backends := []struct {
 		name       string
 		wellFormed *regexp.Regexp
+		notFound   func(http.ResponseWriter)
 		forbidden  func(http.ResponseWriter)
 		refused    func(http.ResponseWriter)
 		open       func(*testing.T, *conditionalFake) storage.Storage
@@ -204,6 +211,7 @@ func TestProbeWriteSendsWellFormedETag(t *testing.T) {
 		{
 			"azblob",
 			azureETag,
+			xmlError(http.StatusNotFound, "BlobNotFound"),
 			xmlError(http.StatusForbidden, "AuthorizationPermissionMismatch"),
 			xmlError(http.StatusPreconditionFailed, "ConditionNotMet"),
 			newAzureProbeStore,
@@ -211,6 +219,7 @@ func TestProbeWriteSendsWellFormedETag(t *testing.T) {
 		{
 			"s3",
 			wellFormedETag,
+			xmlError(http.StatusNotFound, "NoSuchKey"),
 			xmlError(http.StatusForbidden, "AccessDenied"),
 			xmlError(http.StatusPreconditionFailed, "PreconditionFailed"),
 			newS3ProbeStore,
@@ -237,7 +246,8 @@ func TestProbeWriteSendsWellFormedETag(t *testing.T) {
 		for _, identity := range identities {
 			t.Run(backend.name+"/"+identity.name, func(t *testing.T) {
 				fake := &conditionalFake{
-					wellFormed: backend.wellFormed, authorized: identity.authorized, forbidden: backend.forbidden, refused: backend.refused,
+					wellFormed: backend.wellFormed, authorized: identity.authorized, notFound: backend.notFound,
+					forbidden: backend.forbidden, refused: backend.refused,
 				}
 				store := backend.open(t, fake)
 

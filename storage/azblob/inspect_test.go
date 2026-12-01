@@ -103,7 +103,7 @@ func (f *fakeAccount) handle(w http.ResponseWriter, r *http.Request) {
 func TestInspectAzureAccount(t *testing.T) {
 	enabled := `<DeleteRetentionPolicy><Enabled>true</Enabled><Days>7</Days></DeleteRetentionPolicy>`
 	disabled := `<DeleteRetentionPolicy><Enabled>false</Enabled></DeleteRetentionPolicy>`
-	reservations := []string{"pfx/reservations/a.json", "pfx/reservations/b.json"}
+	allocations := []string{"pfx/allocations/a.json", "pfx/allocations/b.json"}
 
 	cases := []struct {
 		name string
@@ -112,40 +112,40 @@ func TestInspectAzureAccount(t *testing.T) {
 	}{
 		{
 			"everything readable and enabled",
-			&fakeAccount{hns: "false", softDelete: enabled, blobs: reservations, versionID: "2026-10-30T00:00:00.0000000Z"},
+			&fakeAccount{hns: "false", softDelete: enabled, blobs: allocations, versionID: "2026-10-30T00:00:00.0000000Z"},
 			storage.Info{Versioning: storage.Yes, SoftDelete: storage.Yes, HierarchicalNamespace: storage.No},
 		},
 		{
 			"no blob has a version id: documents may predate versioning, so unknown",
-			&fakeAccount{hns: "false", softDelete: disabled, blobs: reservations},
+			&fakeAccount{hns: "false", softDelete: disabled, blobs: allocations},
 			storage.Info{Versioning: storage.Unknown, SoftDelete: storage.No, HierarchicalNamespace: storage.No},
 		},
 		{
 			"first document unversioned, a later one versioned",
 			&fakeAccount{
-				hns: "false", softDelete: disabled, blobs: reservations,
-				versionIDs: map[string]string{"/pfx/reservations/b.json": "2026-10-30T00:00:00.0000000Z"},
+				hns: "false", softDelete: disabled, blobs: allocations,
+				versionIDs: map[string]string{"/pfx/allocations/b.json": "2026-10-30T00:00:00.0000000Z"},
 			},
 			storage.Info{Versioning: storage.Yes, SoftDelete: storage.No, HierarchicalNamespace: storage.No},
 		},
 		{
 			"hierarchical namespace",
-			&fakeAccount{hns: "true", softDelete: disabled, blobs: reservations},
+			&fakeAccount{hns: "true", softDelete: disabled, blobs: allocations},
 			storage.Info{Versioning: storage.Unknown, SoftDelete: storage.No, HierarchicalNamespace: storage.Yes},
 		},
 		{
 			"container-scoped role cannot read service properties or account info",
-			&fakeAccount{accountInfo: http.StatusForbidden, serviceProps: http.StatusForbidden, blobs: reservations},
+			&fakeAccount{accountInfo: http.StatusForbidden, serviceProps: http.StatusForbidden, blobs: allocations},
 			storage.Info{Versioning: storage.Unknown, SoftDelete: storage.Unknown, HierarchicalNamespace: storage.Unknown},
 		},
 		{
-			"no reservations document to read",
+			"no allocations document to read",
 			&fakeAccount{hns: "false", softDelete: enabled},
 			storage.Info{Versioning: storage.Unknown, SoftDelete: storage.Yes, HierarchicalNamespace: storage.No},
 		},
 		{
-			"reservations document not readable",
-			&fakeAccount{hns: "false", softDelete: enabled, blobs: reservations, head: http.StatusForbidden},
+			"allocations document not readable",
+			&fakeAccount{hns: "false", softDelete: enabled, blobs: allocations, head: http.StatusForbidden},
 			storage.Info{Versioning: storage.Unknown, SoftDelete: storage.Yes, HierarchicalNamespace: storage.No},
 		},
 		{
@@ -177,8 +177,13 @@ func TestInspectAzureAccount(t *testing.T) {
 					t.Fatalf("Inspect sent a non-read request: %s", request)
 				}
 
-				if strings.HasPrefix(request, "HEAD ") && !strings.Contains(strings.SplitN(request, "?", 2)[0], "/pfx/reservations/") {
-					t.Fatalf("Inspect read %s, want a reservations document", request)
+				if strings.HasPrefix(request, "GET ") && strings.Contains(request, "comp=list") &&
+					!strings.Contains(request, "prefix=pfx%2Fallocations%2F") {
+					t.Fatalf("Inspect listed %s, want the allocations prefix", request)
+				}
+
+				if strings.HasPrefix(request, "HEAD ") && !strings.Contains(strings.SplitN(request, "?", 2)[0], "/pfx/allocations/") {
+					t.Fatalf("Inspect read %s, want an allocations document", request)
 				}
 			}
 		})

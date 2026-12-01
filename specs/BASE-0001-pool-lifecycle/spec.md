@@ -24,7 +24,7 @@ As a library caller, I create a child pool by requesting a prefix length or an e
 
 As a library caller recovering from an interrupted create or delete, I distinguish a usable pool from leftover documents, clear removable residue with `DeletePool`, and retry creation. I do not assume that deleting a child ID discovers carve-outs whose child documents have already disappeared.
 
-**Why this priority**: Interrupted operations can leave address space reserved or pool documents incomplete; recovery must preserve existing reservations.
+**Why this priority**: Interrupted operations can leave address space reserved or pool documents incomplete; recovery must preserve existing allocations.
 
 ## Acceptance criteria *(mandatory)*
 
@@ -71,7 +71,7 @@ As a library caller recovering from an interrupted create or delete, I distingui
 - **AC-14**: **Given** that reserving a requested child range fails, **When** `CreatePool` returns that failure, **Then** creation fails and preserves the underlying allocation error; the error context, reason and sentinel identity are defined by BASE-0006 error-contract AC-31 and AC-32.
   - Evidence: UNTESTED (behaviour in `pool.go` `createPoolAttempt`)
 
-- **AC-15**: **Given** otherwise decodable documents where the pool document or reservations document is absent, or where their incarnations differ, **When** a caller invokes `GetPool`, **Then** the call fails with `ErrNotFound` rather than returning a usable pool.
+- **AC-15**: **Given** otherwise decodable documents where the pool document or allocation-state document is absent, or where their incarnations differ, **When** a caller invokes `GetPool`, **Then** the call fails with `ErrNotFound` rather than returning a usable pool.
   - Evidence: UNTESTED (behaviour in `pool.go` `GetPool`)
 
 - **AC-16**: **Given** listing entries that do not identify valid pool documents, or pools whose documents are absent or decodable but form incomplete incarnation pairs when read, **When** a caller invokes `ListPools`, **Then** those entries are omitted; if no readable or unsupported-schema pools remain, the call returns an empty result without error.
@@ -83,42 +83,42 @@ As a library caller recovering from an interrupted create or delete, I distingui
 - **AC-18**: **Given** a malformed pool document rather than an unsupported schema version, **When** a caller invokes `ListPools`, **Then** listing fails with a non-schema error and returns a nil pool result rather than valid partial results.
   - Evidence: `listpools_test.go` `TestListPoolsAbortsOnInvalidDocument`
 
-- **AC-19**: **Given** a backend list failure or a read or decode failure for a pool document or reservations document other than a missing document, **When** a caller invokes `GetPool` or `ListPools` and the failure occurs during that read, **Then** the call reports the error rather than treating the failed read as an absent pool; listing's unsupported-schema exception is defined in AC-17.
+- **AC-19**: **Given** a backend list failure or a read or decode failure for a pool document or allocation-state document other than a missing document, **When** a caller invokes `GetPool` or `ListPools` and the failure occurs during that read, **Then** the call reports the error rather than treating the failed read as an absent pool; listing's unsupported-schema exception is defined in AC-17.
   - Evidence: UNTESTED (behaviour in `pool.go` `readPoolDocuments`, `GetPool`, `ListPools`)
 
-- **AC-20**: **Given** a reservations document without a pool document, or a pool document that matches the creation specification but lacks a matching-incarnation reservations document, **When** `CreatePool` encounters that residue, **Then** it leaves the residue unmodified; the caller recovers by using `DeletePool` to clear removable residue and retrying creation. Retry and exhaustion outcomes belong to BASE-0004 concurrency-and-retry AC-17; the `pool_incomplete` reason and `ErrConflict` identity are defined in BASE-0006 error-contract AC-26.
+- **AC-20**: **Given** an allocation-state document without a pool document, or a pool document that matches the creation specification but lacks a matching-incarnation allocation-state document, **When** `CreatePool` encounters that residue, **Then** it leaves the residue unmodified; the caller recovers by using `DeletePool` to clear removable residue and retrying creation. Retry and exhaustion outcomes belong to BASE-0004 concurrency-and-retry AC-17; the `pool_incomplete` reason and `ErrConflict` identity are defined in BASE-0006 error-contract AC-26.
   - Evidence: `client_attempt4_test.go` `TestCreatePoolIncompleteStatesRetryThenReportWithoutWrites/pool document without reservations`, `TestCreatePoolIncompleteStatesRetryThenReportWithoutWrites/reservations without pool document`, `TestCreatePoolIncompleteStatesRetryThenReportWithoutWrites/mismatched incarnations`
 
 - **AC-21**: **Given** a pool with existing description and labels, **When** a caller successfully invokes `UpdatePoolMetadata`, **Then** the supplied description and label set replace the old values rather than merge with them; an empty description and nil or empty labels clear those values, while ID, family, CIDRs, parent reference and policy remain unchanged.
   - Evidence: UNTESTED (behaviour in `pool.go` `UpdatePoolMetadata`)
 
-- **AC-22**: Withdrawn (maintainer: metadata updates should require a usable pool and reservations pair; tracked in appvia/ipam#11).
+- **AC-22**: Withdrawn (maintainer: metadata updates should require a usable pool and allocation-state pair; tracked in appvia/ipam#11).
 
 - **AC-23**: **Given** a usable pool with a live allocation, including a child's carve-out, **When** a caller invokes `DeletePool`, **Then** deletion is refused; the error reason and sentinel identity are defined by BASE-0006 error-contract AC-21.
   - Evidence: `client_lifecycle_test.go` `TestChildPoolLifecycleAndParentDeleteGuard`
 
-- **AC-24**: **Given** a pool ID for which neither the pool document nor the reservations document exists, **When** a caller invokes `DeletePool`, **Then** the call fails with `ErrNotFound`.
+- **AC-24**: **Given** a pool ID for which neither the pool document nor the allocation-state document exists, **When** a caller invokes `DeletePool`, **Then** the call fails with `ErrNotFound`.
   - Evidence: `client_attempt4_test.go` `TestDeletePoolCleansEveryResidueShape/nothing`
 
-- **AC-25**: **Given** an interrupted child deletion that removed its reservations document but left its pool document, **When** the caller retries `DeletePool`, **Then** the remaining pool document and its carve-out are removed and the child is no longer retrievable.
+- **AC-25**: **Given** an interrupted child deletion that removed its allocation-state document but left its pool document, **When** the caller retries `DeletePool`, **Then** the remaining pool document and its carve-out are removed and the child is no longer retrievable.
   - Evidence: `client_lifecycle_test.go` `TestDeletePoolCrashPointsConverge/after step 3 reservations delete`
 
-- **AC-26**: **Given** an empty reservations document without its pool document, **When** a caller invokes `DeletePool` without concurrent changes, **Then** deletion succeeds and removes that residue.
+- **AC-26**: **Given** an empty allocation-state document without its pool document, **When** a caller invokes `DeletePool` without concurrent changes, **Then** deletion succeeds and removes that residue.
   - Evidence: `client_attempt4_test.go` `TestDeletePoolCleansEveryResidueShape/c empty reservations without pool document`
 
-- **AC-27**: **Given** a pool document and an empty reservations document carrying different incarnations, **When** a caller invokes `DeletePool` without concurrent changes, **Then** deletion clears both documents rather than leaving the mismatched pair in place.
+- **AC-27**: **Given** a pool document and an empty allocation-state document carrying different incarnations, **When** a caller invokes `DeletePool` without concurrent changes, **Then** deletion clears both documents rather than leaving the mismatched pair in place.
   - Evidence: `client_attempt4_test.go` `TestDeletePoolCleansEveryResidueShape/b pool document with foreign reservations`
 
-- **AC-28**: **Given** a non-empty reservations document without a matching-incarnation pool document, **When** a caller invokes `DeletePool`, **Then** it refuses to discard that document; the error reason and sentinel identity are defined by BASE-0006 error-contract AC-21.
+- **AC-28**: **Given** a non-empty allocation-state document without a matching-incarnation pool document, **When** a caller invokes `DeletePool`, **Then** it refuses to discard that document; the error reason and sentinel identity are defined by BASE-0006 error-contract AC-21.
   - Evidence: UNTESTED (behaviour in `pool.go` `deletePoolAttempt`)
 
 - **AC-29**: **Given** a complete pool with no live allocations but with cooldown release records, **When** a caller invokes `DeletePool`, **Then** those release records do not make the pool non-empty and do not by themselves prevent deletion.
   - Evidence: UNTESTED (behaviour in `pool.go` `deletePoolAttempt`)
 
-- **AC-30**: **Given** child creation that returned an error while creating the child's reservations document, **When** a caller retries the same child request and creation succeeds, **Then** the returned child's carve-out exists and reserves the same CIDR as the child.
+- **AC-30**: **Given** child creation that returned an error while creating the child's allocation-state document, **When** a caller retries the same child request and creation succeeds, **Then** the returned child's carve-out exists and reserves the same CIDR as the child.
   - Evidence: `client_lifecycle_test.go` `TestChildCreateCrashThenRetryConverges`
 
-- **AC-31**: **Given** child deletion that returned an error after removing only the child's reservations document, or after removing its carve-out, **When** a caller retries deletion without intervening creation, **Then** the retry succeeds or reports `ErrNotFound`, and retrieving the child reports `ErrNotFound`.
+- **AC-31**: **Given** child deletion that returned an error after removing only the child's allocation-state document, or after removing its carve-out, **When** a caller retries deletion without intervening creation, **Then** the retry succeeds or reports `ErrNotFound`, and retrieving the child reports `ErrNotFound`.
   - Evidence: `client_lifecycle_test.go` `TestDeletePoolCrashPointsConverge/after step 3 reservations delete`, `TestDeletePoolCrashPointsConverge/after step 5 parent release`
 
 - **AC-32**: **Given** a usable pool and an otherwise valid repeated creation specification that changes its root CIDRs, parent pool or requested child prefix length, **When** a caller invokes `CreatePool` with that specification, **Then** creation fails without writing pool documents or reserving another parent range; the error reason and sentinel identity are defined by BASE-0006 error-contract AC-20.
@@ -127,7 +127,7 @@ As a library caller recovering from an interrupted create or delete, I distingui
 - **AC-33**: **Given** a usable pool and an otherwise valid repeated creation specification that changes its description, labels or requested explicit child CIDR, **When** a caller invokes `CreatePool` with that specification, **Then** creation fails without writing pool documents or reserving another parent range; the error reason and sentinel identity are defined by BASE-0006 error-contract AC-20. Policy mismatch rules belong to BASE-0002 allocation-policy.
   - Evidence: UNTESTED (behaviour in `pool.go` `poolMatchesSpec`, `createPoolAttempt`)
 
-- **AC-34**: **Given** a valid pool ID whose pool document is absent, whether or not a reservations document exists, **When** a caller invokes `UpdatePoolMetadata`, **Then** the call fails with `ErrNotFound` without creating a pool or changing any reservations document left as residue.
+- **AC-34**: **Given** a valid pool ID whose pool document is absent, whether or not an allocation-state document exists, **When** a caller invokes `UpdatePoolMetadata`, **Then** the call fails with `ErrNotFound` without creating a pool or changing any allocation-state document left as residue.
   - Evidence: UNTESTED (behaviour in `pool.go` `UpdatePoolMetadata`; `client.go` `mapStorageError`)
 
 - **AC-35**: **Given** child creation that has newly reserved a range from its parent, **When** publishing the child fails with a storage or encoding error and cleanup succeeds, **Then** `CreatePool` returns an error preserving the original publication failure and removes that call's new carve-out only when no document from that call's incarnation remains; otherwise, release is refused as `pool_in_use`, the carve-out stays, and only the publication error is returned. Losing the creation race to another incarnation's document is retryable; see BASE-0004 concurrency-and-retry AC-51. Cooldown semantics belong to BASE-0002 allocation-policy.
@@ -154,7 +154,7 @@ Retry budgets and backoff limits are specified by BASE-0004 concurrency-and-retr
 - **Pool creation specification**: A pool ID, description, labels and optional policy, together with either root CIDRs or a parent pool ID and a request. Pool policy defaults and matching semantics belong to BASE-0002 allocation-policy.
 - **Child request**: A request for the next suitable range of a prefix length or for an explicit CIDR. Placement and reservation eligibility belong to BASE-0003 allocations and BASE-0002 allocation-policy.
 - **Parent reference**: The parent pool ID and the allocation ID of the child's carve-out. The carve-out identifier format is defined by BASE-0007 document-format.
-- **Pool incarnation and residue**: A creation incarnation pairs a pool document with its reservations document. A missing document or unequal incarnations makes the pair unusable. Interrupted operations can leave documents requiring deletion, or a carve-out whose child documents no longer exist. Document and carve-out terminology and the stored representation belong to BASE-0007 document-format.
+- **Pool incarnation and residue**: A creation incarnation pairs a pool document with its allocation-state document. A missing document or unequal incarnations makes the pair unusable. Interrupted operations can leave documents requiring deletion, or a carve-out whose child documents no longer exist. Document and carve-out terminology and the stored representation belong to BASE-0007 document-format.
 
 ## Out of scope *(mandatory)*
 

@@ -45,7 +45,7 @@ func allocationsKey(poolID string) string  { return allocationsPrefix + poolID +
 //
 // Every call generates a fresh incarnation and writes it only with
 // CreateIfAbsent: first the parent carve-out pool:<child>:<incarnation> (child
-// pools only), then the empty reservations document, and last the pool
+// pools only), then the empty allocation-state document, and last the pool
 // document, which publishes the pool. A pool is usable only when both
 // documents exist with the same incarnation. CreatePool never adopts or
 // rewrites documents it did not create in this call, so a stale or losing
@@ -267,10 +267,11 @@ func (client *Client) releaseOwnCarveOut(
 	return errors.Join(cause, releaseErr)
 }
 
-// publishPool writes this call's reservations and then its pool document, both
-// with CreateIfAbsent, and verifies afterwards that the reservations document
-// still carries this incarnation. Any document it created and cannot keep is
-// removed again, conditionally on its own version.
+// publishPool writes this call's authoritative allocation-state document and
+// then its pool document, both with CreateIfAbsent, and verifies afterwards that
+// the selected state key still carries this incarnation. Pre-migration callers
+// select the legacy compatibility key. Any document it created and cannot keep
+// is removed again, conditionally on its own version.
 func (client *Client) publishPool(
 	ctx context.Context, proposed poolDocument, migrated bool,
 ) (createOutcome, bool, error) {
@@ -492,8 +493,9 @@ func (documents poolDocuments) usable() bool {
 		documents.pool.Incarnation == documents.reservations.Incarnation
 }
 
-// publicPool returns a usable pool with its concrete policy: the strategy
-// comes from the pool document and the cooldown from the reservations document.
+// publicPool returns a usable pool with its concrete policy: the strategy comes
+// from the pool document and the cooldown from the authoritative allocation
+// state, decoded from either the migrated or legacy compatibility form.
 func (documents poolDocuments) publicPool() Pool {
 	pool := clonePool(documents.pool.Pool)
 	pool.Policy.Cooldown = documents.reservations.Cooldown
@@ -676,9 +678,9 @@ func poolExistsError(poolID string) error {
 	}
 }
 
-// GetPool returns one usable pool definition. A pool document without a
-// reservations document of the same incarnation is residue, not a pool, and
-// is reported as ErrNotFound.
+// GetPool returns one usable pool definition. A pool document without an
+// allocation-state document of the same incarnation is residue, not a pool,
+// and is reported as ErrNotFound.
 func (client *Client) GetPool(ctx context.Context, poolID string) (Pool, error) {
 	if err := validateClient(client); err != nil {
 		return Pool{}, err
@@ -843,7 +845,7 @@ func (client *Client) UpdatePoolMetadata(
 // explicit. It makes up to two independent compare-and-swap writes and changes
 // no other field: (1) if the strategy differs, pools/<id>.json is rewritten
 // (v1 for lowest, v2 otherwise); (2) if the cooldown differs,
-// reservations/<id>.json is rewritten. Turning the cooldown off clears every
+// authoritative allocation-state document is rewritten. Turning the cooldown off clears every
 // release record, so the document becomes v1; changing only the duration keeps
 // the existing records' expiry times. Expired records are pruned on write.
 //
@@ -893,7 +895,7 @@ func (client *Client) UpdatePoolPolicy(ctx context.Context, poolID string, polic
 }
 
 // readUsableDocuments reads both documents of a pool. An absent pool document
-// is ErrNotFound; a reservations document that is absent or of another
+// is ErrNotFound; authoritative allocation state that is absent or of another
 // incarnation yields the retryable incarnation_mismatch conflict.
 func (client *Client) readUsableDocuments(
 	ctx context.Context, op, poolID, incarnation string,
@@ -1046,27 +1048,28 @@ func (client *Client) updatePoolCooldown(
 
 // DeletePool removes a pool and releases its incarnation-keyed carve-out. It
 // is also the recovery path for document residue from interrupted creation or
-// deletion: (a) a complete empty pool is deleted reservations first, then its
-// carve-out, then the pool document; (b) a pool document without reservations
-// of its incarnation is retained until its carve-out is released; (c) an empty
-// reservations document without its pool document is deleted (a non-empty one
-// is ErrConflict with Reason pool_not_empty). An in-flight creator whose
-// reservations document is removed this way withdraws its own pool document
-// after publishing it. If no document exists, DeletePool returns ErrNotFound.
+// deletion: (a) a complete empty pool has its allocation state deleted first,
+// then its carve-out, then the pool document; (b) a pool document without
+// allocation state of its incarnation is retained until its carve-out is
+// released; (c) empty allocation state without its pool document is deleted (a
+// non-empty one is ErrConflict with Reason pool_not_empty). An in-flight
+// creator whose allocation-state document is removed this way withdraws its own
+// pool document after publishing it. If no document exists, DeletePool returns
+// ErrNotFound.
 //
 // The child pool document is the durable parent reference until release is
 // confirmed; a failed release or final delete can be retried by a fresh client.
 // While only that document remains, GetPool returns ErrNotFound and CreatePool
 // reports pool_incomplete. A private deletion proof validates the child ID,
 // incarnation, parent association and CIDR, and rechecks the absence of matching
-// reservations on each parent CAS attempt. Only this path permits the retained
-// definition: public Release still refuses while either child document of the
-// carve-out's incarnation exists. Retries never delete a replacement incarnation
-// or extend cooldown for an already released carve-out.
+// allocation state on each parent CAS attempt. Only this path permits the
+// retained definition: public Release still refuses while either child document
+// of the carve-out's incarnation exists. Retries never delete a replacement
+// incarnation or extend cooldown for an already released carve-out.
 //
 // Without a surviving parent reference, DeletePool cannot discover a carve-out.
-// It never scans for old leaks or abandoned pre-publication reservations; these
-// require manual release once no creator can still be running (see Release).
+// It never scans for old leaks or abandoned pre-publication allocation state;
+// these require manual release once no creator can still be running (see Release).
 func (client *Client) DeletePool(ctx context.Context, poolID string) error {
 	if err := validateClient(client); err != nil {
 		return err

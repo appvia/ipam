@@ -144,9 +144,8 @@ type doctorOutput struct {
 	Checks []doctorCheck `json:"checks"`
 }
 
-// newPoolStore returns a memory store holding pool p (10.0.0.0/16) with one
-// allocation, so reservations/p.json exists.
-func newPoolStore(t *testing.T) *memory.Store {
+// newLegacyPoolStore returns a pre-migration memory store holding pool p.
+func newLegacyPoolStore(t *testing.T) *memory.Store {
 	t.Helper()
 
 	store := memory.New()
@@ -160,6 +159,18 @@ func newPoolStore(t *testing.T) *memory.Store {
 
 	if _, err := client.Allocate(t.Context(), "p", ipam.AllocationSpec{PrefixLength: 24}); err != nil {
 		t.Fatalf("Allocate: %v", err)
+	}
+
+	return store
+}
+
+// newPoolStore returns a migrated memory store holding pool p.
+func newPoolStore(t *testing.T) *memory.Store {
+	t.Helper()
+
+	store := newLegacyPoolStore(t)
+	if _, err := ipam.New(store).MigrateAllocations(t.Context()); err != nil {
+		t.Fatalf("MigrateAllocations: %v", err)
 	}
 
 	return store
@@ -215,7 +226,7 @@ func TestDoctorHealthyBackendPassesWithoutChangingData(t *testing.T) {
 	mem := newPoolStore(t)
 	store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
 
-	beforeData, beforeVersion, err := mem.Get(t.Context(), "reservations/p.json")
+	beforeData, beforeVersion, err := mem.Get(t.Context(), "allocations/p.json")
 	if err != nil {
 		t.Fatalf("Get before: %v", err)
 	}
@@ -238,17 +249,17 @@ func TestDoctorHealthyBackendPassesWithoutChangingData(t *testing.T) {
 		}
 	}
 
-	afterData, afterVersion, err := mem.Get(t.Context(), "reservations/p.json")
+	afterData, afterVersion, err := mem.Get(t.Context(), "allocations/p.json")
 	if err != nil {
 		t.Fatalf("Get after: %v", err)
 	}
 
 	if afterVersion != beforeVersion || !bytes.Equal(afterData, beforeData) {
-		t.Fatalf("reservations changed: version %q -> %q", beforeVersion, afterVersion)
+		t.Fatalf("allocations changed: version %q -> %q", beforeVersion, afterVersion)
 	}
 
 	writes := store.recordedWrites()
-	if want := "put reservations/p.json " + string(probeVersion); len(writes) != 1 || writes[0] != want {
+	if want := "put allocations/p.json " + string(probeVersion); len(writes) != 1 || writes[0] != want {
 		t.Fatalf("writes = %q, want exactly %q", writes, want)
 	}
 
@@ -257,11 +268,70 @@ func TestDoctorHealthyBackendPassesWithoutChangingData(t *testing.T) {
 	}
 }
 
+func TestDoctorAC41ProbesAuthoritativeAllocationState(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		new  func(*testing.T) *memory.Store
+		key  string
+	}{
+		{"legacy compatibility", newLegacyPoolStore, "reservations/p.json"},
+		{"migrated", newPoolStore, "allocations/p.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			store := &inspectingStore{
+				recordingStore: &recordingStore{Storage: tc.new(t)},
+				info:           protected(),
+			}
+
+			res := runDoctor(t, store, "--expect-write", "p", "-o", "json")
+			if res.code != exitOK {
+				t.Fatalf("exit %d, want 0; stdout %s stderr %s", res.code, res.stdout, res.stderr)
+			}
+
+			if want := "put " + tc.key + " " + string(probeVersion); !slices.Equal(store.recordedWrites(), []string{want}) {
+				t.Fatalf("writes = %q, want exactly %q", store.recordedWrites(), want)
+			}
+		})
+	}
+
+	t.Run("incomplete migration", func(t *testing.T) {
+		mem := newLegacyPoolStore(t)
+
+		legacy, _, err := mem.Get(t.Context(), "reservations/p.json")
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := ipam.New(mem).MigrateAllocations(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := mem.CreateIfAbsent(t.Context(), "reservations/p.json", legacy); err != nil {
+			t.Fatal(err)
+		}
+
+		store := &inspectingStore{
+			recordingStore: &recordingStore{Storage: mem},
+			info:           protected(),
+		}
+		res := runDoctor(t, store, "-o", "json")
+		probe := decodeDoctor(t, res.stdout).find(t, "write-probe", "p")
+
+		if probe.Status != statusWarn || !strings.Contains(probe.Detail, "both allocations and legacy reservations") {
+			t.Fatalf("write probe = %+v, want incomplete-migration warning", probe)
+		}
+
+		if writes := store.recordedWrites(); len(writes) != 0 {
+			t.Fatalf("writes = %q, want none", writes)
+		}
+	})
+}
+
 func TestDoctorFailsWhenConditionalWritesAreIgnored(t *testing.T) {
 	mem := newPoolStore(t)
 	store := &inspectingStore{recordingStore: &recordingStore{Storage: mem, ignoreVersions: true}, info: protected()}
 
-	before, _, err := mem.Get(t.Context(), "reservations/p.json")
+	before, _, err := mem.Get(t.Context(), "allocations/p.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,9 +346,9 @@ func TestDoctorFailsWhenConditionalWritesAreIgnored(t *testing.T) {
 		t.Fatalf("write probe = %+v, want FAIL conditional writes ignored", probe)
 	}
 
-	after, _, err := mem.Get(t.Context(), "reservations/p.json")
+	after, _, err := mem.Get(t.Context(), "allocations/p.json")
 	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("reservations bytes changed (err %v)", err)
+		t.Fatalf("allocations bytes changed (err %v)", err)
 	}
 
 	if !strings.Contains(res.stderr, "failed") {
@@ -321,11 +391,11 @@ func TestDoctorWriteExpectations(t *testing.T) {
 	}
 }
 
-func TestDoctorUnreadableReservationsWarnsWithoutWriting(t *testing.T) {
+func TestDoctorUnreadableAllocationsWarnsWithoutWriting(t *testing.T) {
 	mem := newPoolStore(t)
 	store := &inspectingStore{
 		recordingStore: &recordingStore{Storage: mem, getErr: map[string]error{
-			"reservations/p.json": storage.ErrAccessDenied,
+			"allocations/p.json": storage.ErrAccessDenied,
 		}},
 		info: protected(),
 	}
@@ -653,7 +723,7 @@ func TestDoctorRefusedUnverifiedClassification(t *testing.T) {
 }
 
 func TestDoctorRefusalKeepsReadOnlyChecks(t *testing.T) {
-	for _, state := range []string{"readable", "list denied", "pool denied", "inspect denied", "reservations denied"} {
+	for _, state := range []string{"readable", "list denied", "pool denied", "inspect denied", "allocations denied"} {
 		t.Run("AC-16/"+state, func(t *testing.T) {
 			store := &inspectingStore{recordingStore: &recordingStore{Storage: newPoolStore(t)}, info: protected()}
 
@@ -664,8 +734,8 @@ func TestDoctorRefusalKeepsReadOnlyChecks(t *testing.T) {
 				store.getErr = map[string]error{"pools/p.json": storage.ErrAccessDenied}
 			case "inspect denied":
 				store.err = storage.ErrAccessDenied
-			case "reservations denied":
-				store.getErr = map[string]error{"reservations/p.json": storage.ErrAccessDenied}
+			case "allocations denied":
+				store.getErr = map[string]error{"allocations/p.json": storage.ErrAccessDenied}
 			}
 
 			res := runDoctor(t, store, "--backend", testUnverifiedBackend, "-o", "json")
@@ -685,7 +755,7 @@ func TestDoctorRefusalKeepsReadOnlyChecks(t *testing.T) {
 				return
 			}
 
-			for _, call := range []string{"get pools/p.json", "inspect", "get reservations/p.json"} {
+			for _, call := range []string{"get pools/p.json", "inspect", "get allocations/p.json"} {
 				if !slices.Contains(store.calls, call) {
 					t.Errorf("read-only call %q absent from %q", call, store.calls)
 				}
@@ -707,7 +777,7 @@ func TestDoctorRefusalKeepsReadOnlyChecks(t *testing.T) {
 				t.Fatal("inspection failure lost")
 			}
 
-			if state == "reservations denied" && report.find(t, "fragmentation", "p").Status != statusWarn {
+			if state == "allocations denied" && report.find(t, "fragmentation", "p").Status != statusWarn {
 				t.Fatal("unreadable statistics lost")
 			}
 		})
@@ -798,7 +868,7 @@ func TestDoctorConsentRetainsExistingProbe(t *testing.T) {
 				parent := t.Context()
 				store := &inspectingStore{recordingStore: &recordingStore{Storage: newPoolStore(t)}, info: protected()}
 
-				before, version, err := store.Storage.Get(parent, "reservations/p.json")
+				before, version, err := store.Storage.Get(parent, "allocations/p.json")
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -843,15 +913,15 @@ func TestDoctorConsentRetainsExistingProbe(t *testing.T) {
 				}
 
 				if wantCode == exitOK {
-					wantCalls := []string{"list pools/", "get pools/p.json", "inspect", "get reservations/p.json",
-						"put reservations/p.json " + string(probeVersion), "get pools/p.json", "get reservations/p.json",
+					wantCalls := []string{"list pools/", "get pools/p.json", "inspect", "get allocations/p.json", "get reservations/p.json",
+						"put allocations/p.json " + string(probeVersion), "get pools/p.json", "get reservations/p.json",
 						"get allocations/p.json"}
 					if !slices.Equal(store.calls, wantCalls) {
 						t.Fatalf("probe/read order = %q, want %q", store.calls, wantCalls)
 					}
 				}
 
-				after, afterVersion, err := store.Storage.Get(parent, "reservations/p.json")
+				after, afterVersion, err := store.Storage.Get(parent, "allocations/p.json")
 				if err != nil || version != afterVersion || !bytes.Equal(before, after) {
 					t.Fatal("probe bytes or stored version changed")
 				}

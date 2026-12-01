@@ -22,7 +22,7 @@ As a library caller preparing an allocation, I use `NewAllocationID()` to obtain
 
 ### Journey 3 - Detect inconsistent allocation records (Priority: P2)
 
-As a library caller using `ListAllocations(ctx, poolID)` to read a pool's reservations document, I need inconsistent pool identities, out-of-pool allocation prefixes, overlapping allocations, and requests that do not match their recorded allocation to be rejected.
+As a library caller using `ListAllocations(ctx, poolID)` to read a pool's allocation-state document, I need inconsistent pool identities, out-of-pool allocation prefixes, overlapping allocations, and requests that do not match their recorded allocation to be rejected.
 
 **Why this priority**: Invalid reservation data must not be treated as a valid allocation set. Document encoding belongs to BASE-0007 document-format; this specification covers the semantic checks in the assigned validation code.
 
@@ -57,7 +57,7 @@ As a library caller using `ListAllocations(ctx, poolID)` to read a pool's reserv
 
 - **AC-10**: Withdrawn (covered by BASE-0001 pool-lifecycle AC-4)
 
-- **AC-11**: **Given** a valid pool document and a consistent reservations document containing a canonical, in-pool allocation whose recorded next-prefix request matches its CIDR, **When** a caller reads the records through `ListAllocations(ctx, poolID)`, **Then** record validation succeeds.
+- **AC-11**: **Given** a valid pool document and a consistent allocation-state document containing a canonical, in-pool allocation whose recorded next-prefix request matches its CIDR, **When** a caller reads the records through `ListAllocations(ctx, poolID)`, **Then** record validation succeeds.
   - Evidence: `validate_test.go` `TestValidateAcceptsConsistentDocuments`
 
 ### Edge cases
@@ -90,7 +90,7 @@ As a library caller using `ListAllocations(ctx, poolID)` to read a pool's reserv
 
 - **AC-21**: Withdrawn (covered by BASE-0007 document-format AC-24)
 
-- **AC-22**: **Given** an otherwise valid reservations document names a pool different from the pool being read, **When** a caller reads it through `ListAllocations(ctx, poolID)`, **Then** the call fails with an error matching `ErrInvalidArgument`.
+- **AC-22**: **Given** an otherwise valid allocation-state document names a pool different from the pool being read, **When** a caller reads it through `ListAllocations(ctx, poolID)`, **Then** the call fails with an error matching `ErrInvalidArgument`.
   - Evidence: UNTESTED at the `ListAllocations` level (the document envelope check reached through `document.go` `decodeReservationsDocument` belongs to BASE-0007 document-format; `validate_test.go` `TestValidateRejectsInvalidReservations/reservations pool ID mismatch` covers only the private in-memory validation check)
 
 - **AC-23**: Withdrawn (the allocation map-key/identifier mismatch is a private in-memory state that callers cannot supply through the public API or stored allocation format).
@@ -145,7 +145,7 @@ As a library caller using `ListAllocations(ctx, poolID)` to read a pool's reserv
 - **Allocation identity**: A canonical lowercase UUID, normally generated as UUIDv7 by `NewAllocationID()`, or a carve-out identifier validated as in AC-9 (see BASE-0007 document-format Key entities).
 - **Metadata**: Caller-supplied pool or allocation descriptions and labels subject to AC-33 and AC-34 on writes; existing stored metadata remains readable under AC-36.
 - **Allocation record**: An allocation identifier, its pool identifier, its allocated canonical CIDR, and its original next-prefix or explicit request.
-- **Reservations document**: See BASE-0007 document-format Key entities.
+- **Allocation-state document**: See BASE-0007 document-format Key entities.
 - **Incarnation**: A 32-character lowercase hexadecimal identity associated with a pool lifetime. Its generation and lifecycle meaning belong to BASE-0001 pool-lifecycle.
 
 ## Out of scope *(mandatory)*

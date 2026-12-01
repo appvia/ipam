@@ -27,7 +27,7 @@ Child-pool carve-outs have IDs of the form pool:<child>:<incarnation>. They are
 normally released by 'ipam pool delete <child>'. An operator may release a
 carve-out leaked by an interrupted pool create or delete by passing its full ID.
 The release is refused (pool_in_use) while that child incarnation still has a
-pool or reservations document.
+pool or allocation-state document.
 
 WARNING: releasing a pool:<child>:<incarnation> carve-out is UNSAFE while a
 'pool create' for that child may still be running anywhere. A creator that has
