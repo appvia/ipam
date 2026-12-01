@@ -44,6 +44,7 @@ As an IPAM maintainer, I want `ipam doctor` to report a pre-existing overlap or 
 - **FR-8**: The pool CIDR documentation must state that root creation is rejected for same-store, same-family overlap and that `ipam doctor` checks pre-existing overlap and coordination inconsistencies.
 - **FR-9**: Creating the first root pool in an otherwise valid empty store must establish the required overlap-protection state and complete normally.
 - **FR-10**: Existing CIDR canonicalisation and pool lifecycle conventions must continue to determine which address ranges and pool incarnations participate in overlap decisions.
+- **FR-11**: Updating an existing store that contains usable root pools but lacks overlap-protection state must establish that state from the existing usable roots, preserve those roots and complete normally.
 
 ## Acceptance criteria *(mandatory)*
 
@@ -65,6 +66,7 @@ As an IPAM maintainer, I want `ipam doctor` to report a pre-existing overlap or 
 - **AC-13**: **Given** a proposed root pool contains multiple CIDRs and one overlaps an existing root while the others are disjoint, **When** the root is created, **Then** the entire create is rejected and none of the proposed root becomes usable.
 - **AC-14**: **Given** root CIDRs that represent the same address range using non-canonical input accepted by existing CIDR conventions, **When** the second root is created in the same store and address family, **Then** the system evaluates the canonical ranges and rejects the overlapping root.
 - **AC-15**: **Given** an existing usable root pool whose lifecycle state is not usable, **When** a disjoint or overlapping root is created, **Then** lifecycle conventions determine participation consistently and the unusable incarnation is not treated as an independently allocatable root.
+- **AC-16**: **Given** an existing store containing usable root pools but no overlap-protection state, **When** that store is updated, **Then** the system creates overlap-protection state representing every usable root, preserves every existing usable root and applies that state to subsequent root-pool overlap decisions.
 
 ## Non-functional requirements *(mandatory)*
 
