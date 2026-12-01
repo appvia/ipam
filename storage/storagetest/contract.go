@@ -115,6 +115,28 @@ func RunWithOptions(t *testing.T, newStore func(t *testing.T) storage.Storage, o
 		}
 	})
 
+	t.Run("AC-18 wildcard version preserves the object", func(t *testing.T) {
+		t.Parallel()
+
+		store := newStore(t)
+		version, err := store.CreateIfAbsent(t.Context(), "object", []byte("original"))
+		assertNoError(t, err)
+
+		_, err = store.PutIfMatch(t.Context(), "object", []byte("replacement"), storage.Version("*"))
+		assertErrorIs(t, err, storage.ErrPreconditionFailed)
+
+		err = store.DeleteIfMatch(t.Context(), "object", storage.Version("*"))
+		assertErrorIs(t, err, storage.ErrPreconditionFailed)
+
+		data, gotVersion, err := store.Get(t.Context(), "object")
+		assertNoError(t, err)
+		assertBytesEqual(t, data, []byte("original"))
+
+		if gotVersion != version {
+			t.Fatalf("Get() version = %q, want %q", gotVersion, version)
+		}
+	})
+
 	t.Run("put with the current version returns a new version", func(t *testing.T) {
 		t.Parallel()
 

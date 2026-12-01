@@ -226,8 +226,8 @@ func (s *Store) CreateIfAbsent(ctx context.Context, key string, data []byte) (st
 
 // PutIfMatch overwrites the object only when its ETag equals version.
 func (s *Store) PutIfMatch(ctx context.Context, key string, data []byte, version storage.Version) (storage.Version, error) {
-	if version == "" {
-		return "", fmt.Errorf("s3: put %q with an empty version: %w", key, storage.ErrPreconditionFailed)
+	if !usableVersion(version) {
+		return "", fmt.Errorf("s3: put %q: version %q: %w", key, version, storage.ErrPreconditionFailed)
 	}
 
 	return s.put(ctx, key, data, &s3.PutObjectInput{IfMatch: aws.String(string(version))})
@@ -261,8 +261,8 @@ func (s *Store) put(ctx context.Context, key string, data []byte, in *s3.PutObje
 
 // DeleteIfMatch deletes the object only when its ETag equals version.
 func (s *Store) DeleteIfMatch(ctx context.Context, key string, version storage.Version) error {
-	if version == "" {
-		return fmt.Errorf("s3: delete %q with an empty version: %w", key, storage.ErrPreconditionFailed)
+	if !usableVersion(version) {
+		return fmt.Errorf("s3: delete %q: version %q: %w", key, version, storage.ErrPreconditionFailed)
 	}
 
 	if err := ctx.Err(); err != nil {
@@ -281,6 +281,10 @@ func (s *Store) DeleteIfMatch(ctx context.Context, key string, version storage.V
 	}
 
 	return nil
+}
+
+func usableVersion(version storage.Version) bool {
+	return version != "" && version != "*"
 }
 
 // List returns the keys under prefix, sorted, with Config.Prefix stripped.
