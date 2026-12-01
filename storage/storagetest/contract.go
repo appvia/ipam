@@ -5,11 +5,7 @@
 package storagetest
 
 import (
-	"bytes"
-	"context"
-	"errors"
 	"slices"
-	"sync"
 	"testing"
 
 	"github.com/appvia/ipam/storage"
@@ -18,9 +14,10 @@ import (
 // Options adjusts RunWithOptions for a backend under test.
 type Options struct {
 	// SkipConditionalDelete, when non-empty, skips the subtests that need
-	// DeleteIfMatch to reject a stale or missing version, and is reported as
-	// the skip reason. Use it only for emulators known to ignore If-Match on
-	// delete; the real backend must run them.
+	// DeleteIfMatch to reject a stale or missing version, including the AC-33
+	// put-versus-delete race, and is reported as the skip reason. Use it only
+	// for emulators known to ignore If-Match on delete; the real backend must
+	// run them.
 	SkipConditionalDelete string
 }
 
@@ -115,7 +112,7 @@ func RunWithOptions(t *testing.T, newStore func(t *testing.T) storage.Storage, o
 		}
 	})
 
-	t.Run("AC-18 wildcard version preserves the object", func(t *testing.T) {
+	t.Run("AC-34 wildcard version preserves the object", func(t *testing.T) {
 		t.Parallel()
 
 		store := newStore(t)
@@ -247,96 +244,8 @@ func RunWithOptions(t *testing.T, newStore func(t *testing.T) storage.Storage, o
 		}
 	})
 
-	t.Run("concurrent puts with one version allow exactly one writer", func(t *testing.T) {
-		t.Parallel()
-
-		const writerCount = 8
-
-		store := newStore(t)
-		version, err := store.CreateIfAbsent(t.Context(), "object", []byte("first"))
-		assertNoError(t, err)
-
-		start := make(chan struct{})
-		results := make(chan error, writerCount)
-
-		var ready sync.WaitGroup
-		ready.Add(writerCount)
-
-		for range writerCount {
-			go func() {
-				ready.Done()
-				<-start
-
-				_, putErr := store.PutIfMatch(
-					context.Background(),
-					"object",
-					[]byte("writer"),
-					version,
-				)
-				results <- putErr
-			}()
-		}
-
-		ready.Wait()
-		close(start)
-
-		successes := 0
-		preconditionFailures := 0
-
-		for range writerCount {
-			result := <-results
-			switch {
-			case result == nil:
-				successes++
-			case errors.Is(result, storage.ErrPreconditionFailed):
-				preconditionFailures++
-			default:
-				t.Fatalf("PutIfMatch() error = %v, want nil or %v", result, storage.ErrPreconditionFailed)
-			}
-		}
-
-		if successes != 1 {
-			t.Fatalf("successful PutIfMatch() calls = %d, want 1", successes)
-		}
-
-		if preconditionFailures != writerCount-1 {
-			t.Fatalf("precondition failures = %d, want %d", preconditionFailures, writerCount-1)
-		}
-	})
-}
-
-func assertNoError(t *testing.T, err error) {
-	t.Helper()
-
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-}
-
-func assertErrorIs(t *testing.T, err, target error) {
-	t.Helper()
-
-	if !errors.Is(err, target) {
-		t.Fatalf("error = %v, want errors.Is(_, %v)", err, target)
-	}
-}
-
-func assertOneOfErrors(t *testing.T, err error, targets ...error) {
-	t.Helper()
-
-	for _, target := range targets {
-		if errors.Is(err, target) {
-			return
-		}
-	}
-
-	t.Fatalf("error = %v, want one of %v", err, targets)
-}
-
-func assertBytesEqual(t *testing.T, got, want []byte) {
-	t.Helper()
-
-	if !bytes.Equal(got, want) {
-		t.Fatalf("data = %q, want %q", got, want)
-	}
+	runConcurrentCreates(t, newStore)
+	runPutDeleteRace(t, newStore, skipConditionalDelete)
+	runConcurrentPuts(t, newStore)
+	runSpecialKeyRoundTrip(t, newStore)
 }
