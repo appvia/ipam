@@ -39,6 +39,57 @@ func (client *Client) removeOwnedPendingRootPoolReservation(
 	return err
 }
 
+func (client *Client) readRootPoolDeletionEntry(
+	ctx context.Context,
+	poolID string,
+	documents poolDocuments,
+) (*rootPoolRegistryEntry, error) {
+	if documents.pool != nil && documents.pool.Parent != nil {
+		return nil, nil
+	}
+
+	data, _, err := client.store.Get(ctx, rootPoolRegistryKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		return nil, nil
+	}
+
+	if err != nil {
+		return nil, err
+	}
+
+	registry, err := decodeRootPoolRegistry(data)
+	if err != nil {
+		if documents.pool == nil {
+			return nil, nil
+		}
+
+		return nil, err
+	}
+
+	for index := range registry.Roots {
+		if registry.Roots[index].PoolID == poolID {
+			entry := registry.Roots[index]
+
+			return &entry, nil
+		}
+	}
+
+	return nil, nil
+}
+
+func rootPoolDeletionOwnsPool(entry rootPoolRegistryEntry, documents poolDocuments) bool {
+	return documents.pool != nil &&
+		documents.pool.Parent == nil &&
+		documents.pool.ID == entry.PoolID &&
+		documents.pool.Incarnation == entry.Incarnation &&
+		documents.pool.Family == entry.Family &&
+		slices.Equal(documents.pool.CIDRs, entry.CIDRs)
+}
+
+func rootPoolDeletionOwnsReservation(entry rootPoolRegistryEntry, documents poolDocuments) bool {
+	return documents.reservations != nil && documents.reservations.Incarnation == entry.Incarnation
+}
+
 func (client *Client) removeOwnedRootPoolReservation(
 	ctx context.Context,
 	proposed poolDocument,
@@ -137,8 +188,12 @@ func (client *Client) markKnownRootPoolDeleting(
 
 func (client *Client) removeDeletingRootPoolReservation(
 	ctx context.Context,
-	poolID string,
+	poolID, incarnation string,
 ) (bool, error) {
+	if incarnation == "" {
+		return false, nil
+	}
+
 	_, _, err := client.store.Get(ctx, rootPoolRegistryKey)
 	if errors.Is(err, storage.ErrNotFound) {
 		return false, nil
@@ -154,7 +209,8 @@ func (client *Client) removeDeletingRootPoolReservation(
 			removed = false
 
 			for index, entry := range registry.Roots {
-				if entry.PoolID != poolID || entry.State != rootPoolStateDeleting {
+				if entry.PoolID != poolID || entry.Incarnation != incarnation ||
+					entry.State != rootPoolStateDeleting {
 					continue
 				}
 

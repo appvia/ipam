@@ -1207,7 +1207,11 @@ func (client *Client) DeletePool(ctx context.Context, poolID string) error {
 				return nil
 			}
 
-			removed, removeErr := client.removeDeletingRootPoolReservation(ctx, poolID)
+			removed, removeErr := client.removeDeletingRootPoolReservation(
+				ctx,
+				poolID,
+				target.incarnation,
+			)
 			if removeErr != nil {
 				return removeErr
 			}
@@ -1240,6 +1244,7 @@ type poolDeletion struct {
 	incarnation             string
 	reservationsIncarnation string
 	pool                    *poolDocument
+	rootRegistryEntry       *rootPoolRegistryEntry
 }
 
 func (client *Client) deletePoolAttempt(
@@ -1263,17 +1268,43 @@ func (client *Client) deletePoolAttempt(
 		return false, false, err
 	}
 
-	if !target.observed {
+	initialTarget := !target.observed
+	if initialTarget {
 		target.observed = true
-		target.pool = documents.pool
 
-		if documents.reservations != nil {
-			target.incarnation = documents.reservations.Incarnation
-			target.reservationsIncarnation = documents.reservations.Incarnation
+		target.rootRegistryEntry, err = client.readRootPoolDeletionEntry(ctx, poolID, documents)
+		if err != nil {
+			if locked {
+				lock.Unlock()
+			}
+
+			return false, false, err
 		}
 
-		if documents.pool != nil {
-			target.incarnation = documents.pool.Incarnation
+		if target.rootRegistryEntry != nil {
+			entry := *target.rootRegistryEntry
+			target.incarnation = entry.Incarnation
+			target.reservationsIncarnation = entry.Incarnation
+
+			if documents.pool != nil && documents.pool.Incarnation == entry.Incarnation {
+				target.pool = documents.pool
+			}
+
+			if entry.State != rootPoolStateDeleting &&
+				rootPoolDeletionOwnsPool(entry, documents) && documents.reservations != nil {
+				target.reservationsIncarnation = documents.reservations.Incarnation
+			}
+		} else {
+			target.pool = documents.pool
+
+			if documents.reservations != nil {
+				target.incarnation = documents.reservations.Incarnation
+				target.reservationsIncarnation = documents.reservations.Incarnation
+			}
+
+			if documents.pool != nil {
+				target.incarnation = documents.pool.Incarnation
+			}
 		}
 	}
 
@@ -1297,6 +1328,26 @@ func (client *Client) deletePoolAttempt(
 
 		return true, false, &OpError{
 			Op: "delete pool", Pool: poolID, Reason: "pool_not_empty", Err: ErrConflict,
+		}
+	}
+
+	if initialTarget && target.rootRegistryEntry != nil &&
+		target.rootRegistryEntry.State != rootPoolStateDeleting &&
+		!rootPoolDeletionOwnsPool(*target.rootRegistryEntry, documents) &&
+		!rootPoolDeletionOwnsReservation(*target.rootRegistryEntry, documents) {
+		if locked {
+			lock.Unlock()
+		}
+
+		return true, false, &OpError{
+			Op:     "delete pool",
+			Pool:   poolID,
+			Reason: "pool_incomplete",
+			Err: fmt.Errorf(
+				"root registry incarnation %s does not match usable documents: %w",
+				target.rootRegistryEntry.Incarnation,
+				ErrConflict,
+			),
 		}
 	}
 
