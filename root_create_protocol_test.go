@@ -222,29 +222,75 @@ func TestDeleteRootPoolAC15RepeatedDeleteDoesNotAdoptNewDeletingIncarnation(t *t
 }
 
 func TestDeleteRootPoolAC15MismatchedActiveIncarnationPreservesDocuments(t *testing.T) {
-	for _, state := range []rootPoolState{rootPoolStateActive, rootPoolStatePending} {
-		t.Run(string(state), func(t *testing.T) {
-			base := memory.New()
-			client := newTestClient(base)
-			mustCreatePool(t, client, "root", "10.0.0.0/16")
-			mustCreatePool(t, client, "other", "10.1.0.0/16")
-			setRootRegistryStateForTest(t, base, "root", state)
-			seedReplacementRootDocumentsForTest(t, base, "root", "22222222222222222222222222222222")
+	const replacement = "22222222222222222222222222222222"
 
-			recorder := &recordingStore{Storage: base}
+	for _, test := range []struct {
+		name string
+		seed func(t *testing.T, base storage.Storage)
+	}{
+		{
+			name: "both documents mismatched",
+			seed: func(t *testing.T, base storage.Storage) {
+				seedReplacementRootDocumentsForTest(t, base, "root", replacement)
+			},
+		},
+		{
+			name: "matching pool with mismatched reservations",
+			seed: func(t *testing.T, base storage.Storage) {
+				rawDelete(t, base, reservationsKey("root"))
+				rawCreateReservations(t, base, "root", replacement, nil)
+			},
+		},
+		{
+			name: "mismatched pool with matching reservations",
+			seed: func(t *testing.T, base storage.Storage) {
+				rawDelete(t, base, poolKey("root"))
 
-			err := newTestClient(recorder).DeletePool(t.Context(), "root")
-			if err == nil {
-				t.Fatal("DeletePool() error = nil, want inconsistent lifecycle error")
-			}
+				poolData, err := encodePoolDocument(poolDocument{
+					Pool: Pool{
+						ID:     "root",
+						Family: 4,
+						CIDRs:  []netip.Prefix{netip.MustParsePrefix("10.0.0.0/16")},
+						Policy: PoolPolicy{Strategy: StrategyLowest},
+					},
+					Incarnation: replacement,
+				})
+				assertNoError(t, err)
+				_, err = base.CreateIfAbsent(t.Context(), poolKey("root"), poolData)
+				assertNoError(t, err)
+			},
+		},
+	} {
+		for _, state := range []rootPoolState{rootPoolStateActive, rootPoolStatePending} {
+			t.Run(test.name+"/"+string(state), func(t *testing.T) {
+				base := memory.New()
+				client := newTestClient(base)
+				mustCreatePool(t, client, "root", "10.0.0.0/16")
+				mustCreatePool(t, client, "other", "10.1.0.0/16")
+				setRootRegistryStateForTest(t, base, "root", state)
+				test.seed(t, base)
 
-			if writes := recorder.writeKeys(); len(writes) != 0 {
-				t.Fatalf("DeletePool() wrote %v for mismatched incarnation", writes)
-			}
+				before := readPoolDocumentBytesForTest(t, base, "root")
+				recorder := &recordingStore{Storage: base}
 
-			assertUsableRootDocumentsForTest(t, base, "root", "22222222222222222222222222222222")
-			assertRegistryPoolIDs(t, base, "other", "root")
-		})
+				err := newTestClient(recorder).DeletePool(t.Context(), "root")
+				if err == nil {
+					t.Fatal("DeletePool() error = nil, want inconsistent lifecycle error")
+				}
+
+				if writes := recorder.writeKeys(); len(writes) != 0 {
+					t.Fatalf("DeletePool() wrote %v for mismatched incarnation", writes)
+				}
+
+				after := readPoolDocumentBytesForTest(t, base, "root")
+				if !slices.Equal(before.pool, after.pool) ||
+					!slices.Equal(before.reservations, after.reservations) {
+					t.Fatal("DeletePool() changed documents for mismatched incarnation")
+				}
+
+				assertRegistryPoolIDs(t, base, "other", "root")
+			})
+		}
 	}
 }
 
@@ -444,4 +490,20 @@ func assertUsableRootDocumentsForTest(t *testing.T, store storage.Storage, poolI
 	if !documents.usable() || documents.pool.Incarnation != incarnation {
 		t.Fatalf("root %q documents = %#v, want usable incarnation %s", poolID, documents, incarnation)
 	}
+}
+
+type poolDocumentBytes struct {
+	pool         []byte
+	reservations []byte
+}
+
+func readPoolDocumentBytesForTest(t *testing.T, store storage.Storage, poolID string) poolDocumentBytes {
+	t.Helper()
+
+	pool, _, err := store.Get(t.Context(), poolKey(poolID))
+	assertNoError(t, err)
+	reservations, _, err := store.Get(t.Context(), reservationsKey(poolID))
+	assertNoError(t, err)
+
+	return poolDocumentBytes{pool: pool, reservations: reservations}
 }

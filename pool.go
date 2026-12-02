@@ -1289,11 +1289,6 @@ func (client *Client) deletePoolAttempt(
 			if documents.pool != nil && documents.pool.Incarnation == entry.Incarnation {
 				target.pool = documents.pool
 			}
-
-			if entry.State != rootPoolStateDeleting &&
-				rootPoolDeletionOwnsPool(entry, documents) && documents.reservations != nil {
-				target.reservationsIncarnation = documents.reservations.Incarnation
-			}
 		} else {
 			target.pool = documents.pool
 
@@ -1333,8 +1328,7 @@ func (client *Client) deletePoolAttempt(
 
 	if initialTarget && target.rootRegistryEntry != nil &&
 		target.rootRegistryEntry.State != rootPoolStateDeleting &&
-		!rootPoolDeletionOwnsPool(*target.rootRegistryEntry, documents) &&
-		!rootPoolDeletionOwnsReservation(*target.rootRegistryEntry, documents) {
+		!rootPoolDeletionMatchesDocuments(*target.rootRegistryEntry, documents) {
 		if locked {
 			lock.Unlock()
 		}

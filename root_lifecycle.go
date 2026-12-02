@@ -90,6 +90,15 @@ func rootPoolDeletionOwnsReservation(entry rootPoolRegistryEntry, documents pool
 	return documents.reservations != nil && documents.reservations.Incarnation == entry.Incarnation
 }
 
+func rootPoolDeletionMatchesDocuments(entry rootPoolRegistryEntry, documents poolDocuments) bool {
+	ownsPool := rootPoolDeletionOwnsPool(entry, documents)
+	ownsReservation := rootPoolDeletionOwnsReservation(entry, documents)
+
+	return (documents.pool == nil || ownsPool) &&
+		(documents.reservations == nil || ownsReservation) &&
+		(ownsPool || ownsReservation)
+}
+
 func (client *Client) removeOwnedRootPoolReservation(
 	ctx context.Context,
 	proposed poolDocument,
