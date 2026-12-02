@@ -1,0 +1,139 @@
+// Copyright 2026 Appvia Ltd.
+// SPDX-License-Identifier: Apache-2.0
+
+package ipam
+
+import (
+	"context"
+	"net/netip"
+	"testing"
+
+	"github.com/appvia/ipam/storage/memory"
+)
+
+func TestRootRegistryTransitionAC10RetriesStaleVersions(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+
+	initial, err := encodeRootPoolRegistry(rootPoolRegistry{Roots: []rootPoolRegistryEntry{
+		{
+			PoolID: "existing", Incarnation: "00000000000000000000000000000000", Family: 4,
+			CIDRs: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, State: rootPoolStateActive,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("encode initial registry: %v", err)
+	}
+
+	if _, err := base.CreateIfAbsent(t.Context(), rootPoolRegistryKey, initial); err != nil {
+		t.Fatalf("seed initial registry: %v", err)
+	}
+
+	store := &staleRootRegistryStore{Storage: base}
+	client := New(store, WithSleeper(noSleep))
+
+	result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
+		Seed: func(context.Context) (rootPoolRegistry, error) {
+			return rootPoolRegistry{}, nil
+		},
+		Apply: addTestRegistryEntry("alpha"),
+	})
+	if err != nil {
+		t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
+	}
+
+	if len(result.Roots) != 3 || result.Roots[0].PoolID != "alpha" {
+		t.Fatalf("transition result = %#v", result)
+	}
+
+	if got := store.registryPuts.Load(); got != 2 {
+		t.Fatalf("registry PutIfMatch calls = %d, want 2", got)
+	}
+
+	stored, _, err := base.Get(t.Context(), rootPoolRegistryKey)
+	if err != nil {
+		t.Fatalf("read registry: %v", err)
+	}
+
+	decoded, err := decodeRootPoolRegistry(stored)
+	if err != nil {
+		t.Fatalf("decode registry: %v", err)
+	}
+
+	if len(decoded.Roots) != 3 {
+		t.Fatalf("stored roots = %v, want existing, concurrent and alpha roots", decoded.Roots)
+	}
+}
+
+func TestRootRegistryTransitionAC10RereadsUnknownConditionalWrite(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+	store := &unknownRootRegistryStore{Storage: base}
+	client := New(store, WithSleeper(noSleep))
+
+	result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
+		Seed: func(context.Context) (rootPoolRegistry, error) {
+			return rootPoolRegistry{}, nil
+		},
+		Apply: addTestRegistryEntry("alpha"),
+	})
+	if err != nil {
+		t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
+	}
+
+	if len(result.Roots) != 1 || result.Roots[0].PoolID != "alpha" {
+		t.Fatalf("transition result = %#v", result)
+	}
+
+	if got := store.creates.Load(); got != 1 {
+		t.Fatalf("CreateIfAbsent calls = %d, want 1", got)
+	}
+
+	if got := store.gets.Load(); got != 2 {
+		t.Fatalf("Get calls = %d, want initial read and unknown-outcome reread", got)
+	}
+}
+
+func TestRootRegistryTransitionAC15RereadsUnknownCASOwnership(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+
+	initial, err := encodeRootPoolRegistry(rootPoolRegistry{Roots: []rootPoolRegistryEntry{
+		{
+			PoolID: "existing", Incarnation: "00000000000000000000000000000000", Family: 4,
+			CIDRs: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, State: rootPoolStateActive,
+		},
+	}})
+	if err != nil {
+		t.Fatalf("encode initial registry: %v", err)
+	}
+
+	if _, err := base.CreateIfAbsent(t.Context(), rootPoolRegistryKey, initial); err != nil {
+		t.Fatalf("seed initial registry: %v", err)
+	}
+
+	store := &unknownPutRootRegistryStore{Storage: base}
+	client := New(store, WithSleeper(noSleep))
+
+	result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
+		Apply: addTestRegistryEntry("alpha"),
+	})
+	if err != nil {
+		t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
+	}
+
+	if len(result.Roots) != 2 || result.Roots[0].PoolID != "alpha" {
+		t.Fatalf("transition result = %#v", result)
+	}
+
+	if got := store.puts.Load(); got != 1 {
+		t.Fatalf("PutIfMatch calls = %d, want 1", got)
+	}
+
+	if got := store.gets.Load(); got != 2 {
+		t.Fatalf("Get calls = %d, want initial read and unknown-outcome reread", got)
+	}
+}
