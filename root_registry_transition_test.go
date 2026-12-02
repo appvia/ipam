@@ -136,6 +136,10 @@ func TestRootRegistryTransitionAC15RereadsUnknownCASOwnership(t *testing.T) {
 					PoolID: "existing", Incarnation: "00000000000000000000000000000000", Family: 4,
 					CIDRs: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, State: rootPoolStateActive,
 				},
+				{
+					PoolID: "retiring", Incarnation: "22222222222222222222222222222222", Family: 4,
+					CIDRs: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}, State: rootPoolStateActive,
+				},
 			}})
 			if err != nil {
 				t.Fatalf("encode initial registry: %v", err)
@@ -149,14 +153,55 @@ func TestRootRegistryTransitionAC15RereadsUnknownCASOwnership(t *testing.T) {
 			client := New(store, WithSleeper(noSleep))
 
 			result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
-				Apply: addTestRegistryEntry("alpha"),
+				Apply: func(registry *rootPoolRegistry) (bool, error) {
+					changed, err := addTestRegistryEntry("alpha")(registry)
+					if err != nil {
+						return false, err
+					}
+
+					for index := range registry.Roots {
+						if registry.Roots[index].PoolID == "retiring" {
+							registry.Roots[index].State = rootPoolStateDeleting
+
+							return true, nil
+						}
+					}
+
+					return changed, nil
+				},
 			})
 			if err != nil {
 				t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
 			}
 
-			if len(result.Roots) != 2 || result.Roots[0].PoolID != "alpha" {
+			if len(result.Roots) != 3 || result.Roots[0].PoolID != "alpha" {
 				t.Fatalf("transition result = %#v", result)
+			}
+
+			wantOwnership := map[string]struct {
+				incarnation string
+				state       rootPoolState
+			}{
+				"alpha":    {incarnation: "11111111111111111111111111111111", state: rootPoolStatePending},
+				"existing": {incarnation: "00000000000000000000000000000000", state: rootPoolStateActive},
+				"retiring": {incarnation: "22222222222222222222222222222222", state: rootPoolStateDeleting},
+			}
+			for _, entry := range result.Roots {
+				want, ok := wantOwnership[entry.PoolID]
+				if !ok {
+					t.Fatalf("unexpected root %q in transition result", entry.PoolID)
+				}
+
+				if entry.Incarnation != want.incarnation || entry.State != want.state {
+					t.Fatalf(
+						"root %q ownership = (%q, %q), want (%q, %q)",
+						entry.PoolID,
+						entry.Incarnation,
+						entry.State,
+						want.incarnation,
+						want.state,
+					)
+				}
 			}
 
 			if got := store.puts.Load(); got != test.wantPuts {
