@@ -302,6 +302,10 @@ func assertLifecycleInvariantsWithPending(t *testing.T, store storage.Storage, a
 	for _, key := range poolKeys {
 		id, ok := idFromKey(key, poolsPrefix)
 		if !ok {
+			if key == rootPoolRegistryKey {
+				continue
+			}
+
 			t.Fatalf("invalid pool key %q", key)
 		}
 

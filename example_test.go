@@ -202,11 +202,11 @@ func ExampleWithMaxAttempts() {
 	// Output: 6 fd00::/64
 }
 
-// Both pools hold the same used block, 10.0.0.128/26. The lowest pool takes
-// the bottom free run; best fit takes the tight /26 hole at the top.
+// In separate stores, both pools hold the same used block, 10.0.0.128/26. The
+// lowest pool takes the bottom free run; best fit takes the tight /26 hole at
+// the top.
 func ExampleClient_CreatePool_bestFit() {
 	ctx := context.Background()
-	client := ipam.New(memory.New())
 
 	pools := []struct {
 		id     string
@@ -217,6 +217,8 @@ func ExampleClient_CreatePool_bestFit() {
 	}
 
 	for _, p := range pools {
+		client := ipam.New(memory.New())
+
 		pool, err := client.CreatePool(ctx, ipam.PoolSpec{
 			ID:     p.id,
 			CIDRs:  []netip.Prefix{netip.MustParsePrefix("10.0.0.0/24")},

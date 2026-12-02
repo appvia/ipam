@@ -152,6 +152,12 @@ func (client *Client) createPoolAttempt(
 	case documents.pool != nil && !poolMatchesSpec(*documents.pool, documents.reservations, spec):
 		return Pool{}, createFinished, poolExistsError(spec.ID)
 	case documents.usable():
+		if spec.ParentPool == "" {
+			if err := client.completeRootPoolReservation(ctx, *documents.pool); err != nil {
+				return Pool{}, createFinished, err
+			}
+		}
+
 		return documents.publicPool(), createFinished, nil
 	case documents.pool != nil:
 		return Pool{}, createIncomplete, errPoolWithoutReservations
@@ -208,6 +214,7 @@ func (client *Client) createPoolAttempt(
 	}
 
 	publicationPossible := false
+	reservedRoot := false
 
 	canonical, err := canonicalPool(pool)
 	if err == nil {
@@ -217,6 +224,21 @@ func (client *Client) createPoolAttempt(
 		}
 
 		if err == nil {
+			if spec.ParentPool == "" {
+				if err = client.reserveRootPoolRange(
+					ctx,
+					poolDocument{Pool: canonical, Incarnation: incarnation},
+				); err != nil {
+					if errors.Is(err, errRootPoolReservationPending) {
+						return Pool{}, createContended, err
+					}
+
+					return Pool{}, createFinished, err
+				}
+
+				reservedRoot = true
+			}
+
 			locked, err = lock.LockContextOptimistically(ctx)
 			if err == nil {
 				var outcome createOutcome
@@ -230,17 +252,99 @@ func (client *Client) createPoolAttempt(
 				}
 
 				if outcome == createFinished && err == nil {
+					if spec.ParentPool == "" {
+						if activationErr := client.activateRootPoolReservation(
+							ctx,
+							poolDocument{Pool: canonical, Incarnation: incarnation},
+						); activationErr != nil {
+							return Pool{}, createFinished, activationErr
+						}
+					}
+
 					return canonical, createFinished, nil
 				}
 
 				if outcome != createFinished {
-					return Pool{}, outcome, client.releaseOwnCarveOut(ctx, pool.Parent, publicationPossible, err)
+					cause := client.releaseOwnCarveOut(ctx, pool.Parent, publicationPossible, err)
+					if spec.ParentPool == "" {
+						cause = client.releaseOwnRootPoolReservation(
+							ctx,
+							poolDocument{Pool: canonical, Incarnation: incarnation},
+							cause,
+						)
+					}
+
+					return Pool{}, outcome, cause
 				}
 			}
 		}
 	}
 
-	return Pool{}, createFinished, client.releaseOwnCarveOut(ctx, pool.Parent, publicationPossible, err)
+	cause := client.releaseOwnCarveOut(ctx, pool.Parent, publicationPossible, err)
+	if reservedRoot {
+		cause = client.releaseOwnRootPoolReservation(
+			ctx,
+			poolDocument{Pool: canonical, Incarnation: incarnation},
+			cause,
+		)
+	}
+
+	return Pool{}, createFinished, cause
+}
+
+func (client *Client) completeRootPoolReservation(ctx context.Context, pool poolDocument) error {
+	data, _, err := client.store.Get(ctx, rootPoolRegistryKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		_, err = client.transitionRootPoolRegistry(ctx, rootRegistryTransition{
+			Seed:  client.seedRootPoolRegistry,
+			Apply: func(*rootPoolRegistry) (bool, error) { return false, nil },
+		})
+
+		return err
+	}
+
+	if err != nil {
+		return err
+	}
+
+	registry, err := decodeRootPoolRegistry(data)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range registry.Roots {
+		if entry.PoolID == pool.ID && entry.Incarnation == pool.Incarnation &&
+			entry.State == rootPoolStatePending {
+			return client.activateRootPoolReservation(ctx, pool)
+		}
+	}
+
+	return nil
+}
+
+func (client *Client) releaseOwnRootPoolReservation(
+	ctx context.Context,
+	proposed poolDocument,
+	cause error,
+) error {
+	cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+
+	documents, err := client.readPoolDocuments(cleanupCtx, proposed.ID)
+	if err == nil && ((documents.pool != nil && documents.pool.Incarnation == proposed.Incarnation) ||
+		(documents.reservations != nil && documents.reservations.Incarnation == proposed.Incarnation)) {
+		return errors.Join(cause, fmt.Errorf("root pool %q still has owned publication documents", proposed.ID))
+	}
+
+	if err != nil {
+		return errors.Join(cause, err)
+	}
+
+	if cleanupErr := client.removeOwnedPendingRootPoolReservation(cleanupCtx, proposed); cleanupErr != nil {
+		return errors.Join(cause, cleanupErr)
+	}
+
+	return cause
 }
 
 // releaseOwnCarveOut withdraws the carve-out this CreatePool call created. The
@@ -1088,6 +1192,27 @@ func (client *Client) DeletePool(ctx context.Context, poolID string) error {
 
 		if err == nil {
 			if foundAny {
+				cleanup := poolDocument{Pool: Pool{ID: poolID}, Incarnation: target.incarnation}
+				switch {
+				case target.pool != nil && target.pool.Parent == nil:
+					if cleanupErr := client.removeOwnedRootPoolReservation(ctx, *target.pool); cleanupErr != nil {
+						return cleanupErr
+					}
+				case target.pool == nil:
+					if cleanupErr := client.removeKnownRootPoolReservation(ctx, cleanup); cleanupErr != nil {
+						return cleanupErr
+					}
+				}
+
+				return nil
+			}
+
+			removed, removeErr := client.removeDeletingRootPoolReservation(ctx, poolID)
+			if removeErr != nil {
+				return removeErr
+			}
+
+			if removed {
 				return nil
 			}
 
@@ -1172,6 +1297,26 @@ func (client *Client) deletePoolAttempt(
 
 		return true, false, &OpError{
 			Op: "delete pool", Pool: poolID, Reason: "pool_not_empty", Err: ErrConflict,
+		}
+	}
+
+	deleting := poolDocument{Pool: Pool{ID: poolID}, Incarnation: target.incarnation}
+	switch {
+	case target.pool != nil && target.pool.Parent == nil:
+		if err := client.markOwnedRootPoolDeleting(ctx, *target.pool); err != nil {
+			if locked {
+				lock.Unlock()
+			}
+
+			return true, false, err
+		}
+	case target.pool == nil:
+		if err := client.markKnownRootPoolDeleting(ctx, deleting); err != nil {
+			if locked {
+				lock.Unlock()
+			}
+
+			return true, false, err
 		}
 	}
 

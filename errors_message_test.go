@@ -85,7 +85,7 @@ func TestInvalidCIDRCarriesReason(t *testing.T) {
 		{ID: "prod", CIDRs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/16")}},
 		{
 			ID:    "multi",
-			CIDRs: []netip.Prefix{netip.MustParsePrefix("10.1.0.0/20"), netip.MustParsePrefix("10.0.0.0/16")},
+			CIDRs: []netip.Prefix{netip.MustParsePrefix("10.2.0.0/20"), netip.MustParsePrefix("10.3.0.0/16")},
 		},
 		{
 			ID:    "v6multi",
@@ -124,8 +124,8 @@ func TestInvalidCIDRCarriesReason(t *testing.T) {
 		},
 		"multi-CIDR outside lists every CIDR": {
 			pool: "multi",
-			spec: AllocationSpec{CIDR: netip.MustParsePrefix("10.2.0.0/24")},
-			want: "cidr 10.2.0.0/24 is outside pool multi (10.0.0.0/16, 10.1.0.0/20)",
+			spec: AllocationSpec{CIDR: netip.MustParsePrefix("10.4.0.0/24")},
+			want: "cidr 10.4.0.0/24 is outside pool multi (10.2.0.0/20, 10.3.0.0/16)",
 		},
 		"multi-CIDR longer": {
 			pool: "multi",
