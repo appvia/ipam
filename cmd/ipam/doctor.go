@@ -375,7 +375,7 @@ func checkRootPools(ctx context.Context, client *ipam.Client) []checkResult {
 
 	for _, diagnostic := range diagnostics {
 		status := statusFail
-		if strings.Contains(diagnostic.Detail, "may be in progress or interrupted") {
+		if diagnostic.Severity == ipam.RootPoolDiagnosticSeverityWarn {
 			status = statusWarn
 		}
 

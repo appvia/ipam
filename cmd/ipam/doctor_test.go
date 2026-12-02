@@ -319,36 +319,38 @@ func TestDoctorAC9AC10RendersRootDiagnosticsWithoutRegistryWrites(t *testing.T) 
 }
 
 func TestDoctorAC10RendersRegistryUncertaintyAsWarning(t *testing.T) {
-	for _, format := range []string{"json", "table"} {
-		t.Run(format, func(t *testing.T) {
-			mem := newLegacyPoolStore(t)
+	for _, state := range []string{"pending", "deleting"} {
+		for _, format := range []string{"json", "table"} {
+			t.Run(state+"/"+format, func(t *testing.T) {
+				mem := newLegacyPoolStore(t)
 
-			registry, version, err := mem.Get(t.Context(), "pools/.root-registry.json")
-			if err != nil {
-				t.Fatal(err)
-			}
+				registry, version, err := mem.Get(t.Context(), "pools/.root-registry.json")
+				if err != nil {
+					t.Fatal(err)
+				}
 
-			pending := bytes.Replace(registry, []byte(`"state": "active"`), []byte(`"state": "pending"`), 1)
-			if bytes.Equal(pending, registry) {
-				t.Fatal("did not replace fixture lifecycle state")
-			}
+				uncertain := bytes.Replace(registry, []byte(`"state": "active"`), []byte(`"state": "`+state+`"`), 1)
+				if bytes.Equal(uncertain, registry) {
+					t.Fatal("did not replace fixture lifecycle state")
+				}
 
-			if _, err := mem.PutIfMatch(t.Context(), "pools/.root-registry.json", pending, version); err != nil {
-				t.Fatal(err)
-			}
+				if _, err := mem.PutIfMatch(t.Context(), "pools/.root-registry.json", uncertain, version); err != nil {
+					t.Fatal(err)
+				}
 
-			store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
-			res := runDoctor(t, store, "-o", format)
+				store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
+				res := runDoctor(t, store, "-o", format)
 
-			assertDoctorRows(t, res, format, "warn", exitOK,
-				doctorCheck{Check: "backend-classification", Status: statusPass, Detail: verifiedClassificationDetail},
-				doctorCheck{
-					Check:  "root-registry",
-					Pool:   "p",
-					Status: statusWarn,
-					Detail: "root registry entry for p is pending; state may be in progress or interrupted and the range remains reserved",
-				})
-		})
+				assertDoctorRows(t, res, format, "warn", exitOK,
+					doctorCheck{Check: "backend-classification", Status: statusPass, Detail: verifiedClassificationDetail},
+					doctorCheck{
+						Check:  "root-registry",
+						Pool:   "p",
+						Status: statusWarn,
+						Detail: "root registry entry for p is " + state + "; state may be in progress or interrupted and the range remains reserved",
+					})
+			})
+		}
 	}
 }
 

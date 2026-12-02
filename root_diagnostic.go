@@ -15,10 +15,20 @@ import (
 // RootPoolDiagnostic describes one root-overlap or registry inconsistency.
 // PoolIDs is sorted and never contains an invalid pool identifier.
 type RootPoolDiagnostic struct {
-	Check   string
-	PoolIDs []string
-	Detail  string
+	Check    string
+	PoolIDs  []string
+	Severity RootPoolDiagnosticSeverity
+	Detail   string
 }
+
+// RootPoolDiagnosticSeverity classifies how an operator should treat a
+// root-pool diagnostic. Diagnostics with unrecognized values fail closed.
+type RootPoolDiagnosticSeverity string
+
+const (
+	RootPoolDiagnosticSeverityFail RootPoolDiagnosticSeverity = "fail"
+	RootPoolDiagnosticSeverityWarn RootPoolDiagnosticSeverity = "warn"
+)
 
 // DiagnoseRootPools compares usable roots with the overlap registry without
 // creating, replacing or deleting stored state.
@@ -41,9 +51,10 @@ func (client *Client) DiagnoseRootPools(ctx context.Context) ([]RootPoolDiagnost
 		}
 
 		return append(diagnostics, RootPoolDiagnostic{
-			Check:   "root-registry",
-			PoolIDs: rootPoolSnapshotIDs(roots),
-			Detail:  "root registry is absent with usable root pools",
+			Check:    "root-registry",
+			PoolIDs:  rootPoolSnapshotIDs(roots),
+			Severity: RootPoolDiagnosticSeverityFail,
+			Detail:   "root registry is absent with usable root pools",
 		}), nil
 	}
 
@@ -92,8 +103,9 @@ func diagnoseRootPoolOverlaps(roots []poolDocument) []RootPoolDiagnostic {
 			}
 
 			diagnostics = append(diagnostics, RootPoolDiagnostic{
-				Check:   "root-overlap",
-				PoolIDs: []string{left.ID, right.ID},
+				Check:    "root-overlap",
+				PoolIDs:  []string{left.ID, right.ID},
+				Severity: RootPoolDiagnosticSeverityFail,
 				Detail: fmt.Sprintf(
 					"usable root pools %s and %s overlap in address family %d",
 					left.ID,
@@ -122,8 +134,9 @@ func diagnoseRootRegistry(roots []poolDocument, registry rootPoolRegistry) []Roo
 
 		if entry.State == rootPoolStatePending || entry.State == rootPoolStateDeleting {
 			diagnostics = append(diagnostics, RootPoolDiagnostic{
-				Check:   "root-registry",
-				PoolIDs: []string{entry.PoolID},
+				Check:    "root-registry",
+				PoolIDs:  []string{entry.PoolID},
+				Severity: RootPoolDiagnosticSeverityWarn,
 				Detail: fmt.Sprintf(
 					"root registry entry for %s is %s; state may be in progress or interrupted and the range remains reserved",
 					entry.PoolID,
@@ -136,9 +149,10 @@ func diagnoseRootRegistry(roots []poolDocument, registry rootPoolRegistry) []Roo
 
 		if !present {
 			diagnostics = append(diagnostics, RootPoolDiagnostic{
-				Check:   "root-registry",
-				PoolIDs: []string{entry.PoolID},
-				Detail:  "active root registry entry has no usable root pool",
+				Check:    "root-registry",
+				PoolIDs:  []string{entry.PoolID},
+				Severity: RootPoolDiagnosticSeverityFail,
+				Detail:   "active root registry entry has no usable root pool",
 			})
 
 			continue
@@ -147,9 +161,10 @@ func diagnoseRootRegistry(roots []poolDocument, registry rootPoolRegistry) []Roo
 		if entry.Incarnation != root.Incarnation || entry.Family != root.Family ||
 			!slices.Equal(entry.CIDRs, root.CIDRs) {
 			diagnostics = append(diagnostics, RootPoolDiagnostic{
-				Check:   "root-registry",
-				PoolIDs: []string{entry.PoolID},
-				Detail:  "active root registry entry does not match usable root pool",
+				Check:    "root-registry",
+				PoolIDs:  []string{entry.PoolID},
+				Severity: RootPoolDiagnosticSeverityFail,
+				Detail:   "active root registry entry does not match usable root pool",
 			})
 		}
 	}
@@ -160,9 +175,10 @@ func diagnoseRootRegistry(roots []poolDocument, registry rootPoolRegistry) []Roo
 		}
 
 		diagnostics = append(diagnostics, RootPoolDiagnostic{
-			Check:   "root-registry",
-			PoolIDs: []string{root.ID},
-			Detail:  "usable root pool is missing from the root registry",
+			Check:    "root-registry",
+			PoolIDs:  []string{root.ID},
+			Severity: RootPoolDiagnosticSeverityFail,
+			Detail:   "usable root pool is missing from the root registry",
 		})
 	}
 

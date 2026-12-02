@@ -172,7 +172,7 @@ func TestDiagnoseRootPoolsAC10ReportsRegistryInconsistency(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		assertRootRegistryDiagnostic(t, diagnostics, "absent")
+		assertRootRegistryDiagnostic(t, diagnostics, "absent", RootPoolDiagnosticSeverityFail)
 
 		if recording.writes != 0 {
 			t.Fatalf("diagnosis mutation calls = %d, want zero", recording.writes)
@@ -180,30 +180,31 @@ func TestDiagnoseRootPoolsAC10ReportsRegistryInconsistency(t *testing.T) {
 	})
 
 	for _, test := range []struct {
-		name   string
-		change func(rootPoolRegistryEntry) rootPoolRegistryEntry
-		text   string
+		name     string
+		change   func(rootPoolRegistryEntry) rootPoolRegistryEntry
+		text     string
+		severity RootPoolDiagnosticSeverity
 	}{
 		{"incarnation mismatch", func(entry rootPoolRegistryEntry) rootPoolRegistryEntry {
 			entry.Incarnation = "22222222222222222222222222222222"
 
 			return entry
-		}, "does not match"},
+		}, "does not match", RootPoolDiagnosticSeverityFail},
 		{"CIDR mismatch", func(entry rootPoolRegistryEntry) rootPoolRegistryEntry {
 			entry.CIDRs = []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}
 
 			return entry
-		}, "does not match"},
+		}, "does not match", RootPoolDiagnosticSeverityFail},
 		{"pending uncertainty", func(entry rootPoolRegistryEntry) rootPoolRegistryEntry {
 			entry.State = rootPoolStatePending
 
 			return entry
-		}, "pending"},
+		}, "pending", RootPoolDiagnosticSeverityWarn},
 		{"deleting uncertainty", func(entry rootPoolRegistryEntry) rootPoolRegistryEntry {
 			entry.State = rootPoolStateDeleting
 
 			return entry
-		}, "deleting"},
+		}, "deleting", RootPoolDiagnosticSeverityWarn},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			base := seedRootDiagnosticStore(t, []diagnosticRoot{root})
@@ -216,7 +217,7 @@ func TestDiagnoseRootPoolsAC10ReportsRegistryInconsistency(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assertRootRegistryDiagnostic(t, diagnostics, test.text)
+			assertRootRegistryDiagnostic(t, diagnostics, test.text, test.severity)
 		})
 	}
 
@@ -229,7 +230,7 @@ func TestDiagnoseRootPoolsAC10ReportsRegistryInconsistency(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		assertRootRegistryDiagnostic(t, diagnostics, "missing")
+		assertRootRegistryDiagnostic(t, diagnostics, "missing", RootPoolDiagnosticSeverityFail)
 	})
 }
 
@@ -343,11 +344,20 @@ func replaceRootRegistryForDiagnosticTest(t *testing.T, store storage.Storage, r
 	}
 }
 
-func assertRootRegistryDiagnostic(t *testing.T, diagnostics []RootPoolDiagnostic, text string) {
+func assertRootRegistryDiagnostic(
+	t *testing.T,
+	diagnostics []RootPoolDiagnostic,
+	text string,
+	severity RootPoolDiagnosticSeverity,
+) {
 	t.Helper()
 
 	for _, diagnostic := range diagnostics {
 		if diagnostic.Check == "root-registry" && strings.Contains(diagnostic.Detail, text) {
+			if diagnostic.Severity != severity {
+				t.Fatalf("diagnostic severity = %q, want %q", diagnostic.Severity, severity)
+			}
+
 			return
 		}
 	}
