@@ -17,6 +17,9 @@ const (
 	poolKind         = "pool"
 	reservationsKind = "reservations"
 	allocationsKind  = "allocations"
+
+	// RootPoolRegistryKind identifies the internal root pool ownership registry.
+	RootPoolRegistryKind = "root_pool_registry"
 )
 
 // Parent is the v1 child-pool parent reference.
@@ -86,4 +89,20 @@ type Allocations struct {
 	Allocations   map[string]Allocation `json:"allocations"`
 	Cooldown      *Cooldown             `json:"-"`
 	Released      map[string]string     `json:"-"`
+}
+
+// RootPoolRegistry is the version 1 root pool ownership registry.
+type RootPoolRegistry struct {
+	SchemaVersion int                     `json:"schema_version"`
+	Kind          string                  `json:"kind"`
+	Roots         []RootPoolRegistryEntry `json:"roots"`
+}
+
+// RootPoolRegistryEntry records one root pool's lifecycle ownership claim.
+type RootPoolRegistryEntry struct {
+	PoolID      string   `json:"pool_id"`
+	Incarnation string   `json:"incarnation"`
+	Family      int      `json:"family"`
+	CIDRs       []string `json:"cidrs"`
+	State       string   `json:"state"`
 }
