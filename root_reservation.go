@@ -26,6 +26,13 @@ func (client *Client) reserveRootPoolRange(ctx context.Context, proposed poolDoc
 		Apply: func(registry *rootPoolRegistry) (bool, error) {
 			for _, existing := range registry.Roots {
 				if existing.PoolID == proposed.ID {
+					if existing.Incarnation == proposed.Incarnation &&
+						existing.Family == entry.Family &&
+						slices.Equal(existing.CIDRs, entry.CIDRs) &&
+						(existing.State == rootPoolStatePending || existing.State == rootPoolStateActive) {
+						return false, nil
+					}
+
 					if existing.Family == entry.Family &&
 						slices.Equal(existing.CIDRs, entry.CIDRs) &&
 						existing.State != rootPoolStateDeleting {
