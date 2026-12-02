@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -551,7 +552,9 @@ func TestCreatePoolIncompleteStatesRetryThenReportWithoutWrites(t *testing.T) {
 
 			assertNoError(t, admin.DeletePool(t.Context(), "prod"))
 
-			if keys := storedKeys(t, base); len(keys) != 0 {
+			if keys := slices.DeleteFunc(storedKeys(t, base), func(key string) bool {
+				return key == rootPoolRegistryKey
+			}); len(keys) != 0 {
 				t.Fatalf("DeletePool() left %v", keys)
 			}
 
@@ -620,7 +623,7 @@ func TestDeletePoolCleansEveryResidueShape(t *testing.T) {
 		t.Helper()
 
 		for _, key := range storedKeys(t, base) {
-			if key != poolKey("root") && key != reservationsKey("root") {
+			if key != poolKey("root") && key != reservationsKey("root") && key != rootPoolRegistryKey {
 				t.Fatalf("residue %q left after DeletePool (keys %v)", key, storedKeys(t, base))
 			}
 		}

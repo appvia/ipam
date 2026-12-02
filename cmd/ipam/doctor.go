@@ -320,7 +320,7 @@ func checkBackend(ctx context.Context, store storage.Storage) ([]string, checkRe
 
 	for _, key := range keys {
 		id, ok := strings.CutSuffix(strings.TrimPrefix(key, "pools/"), ".json")
-		if ok && id != "" && !strings.Contains(id, "/") {
+		if ok && validDoctorPoolID(id) {
 			pools = append(pools, id)
 		}
 	}
@@ -336,6 +336,21 @@ func checkBackend(ctx context.Context, store storage.Storage) ([]string, checkRe
 	result.Detail = fmt.Sprintf("pools/ is listable and readable (%d pool(s))", len(pools))
 
 	return pools, result
+}
+
+func validDoctorPoolID(id string) bool {
+	if len(id) == 0 || len(id) > 63 || id[0] == '-' || id[len(id)-1] == '-' {
+		return false
+	}
+
+	for _, character := range id {
+		if character != '-' && (character < '0' || character > '9') &&
+			(character < 'a' || character > 'z') {
+			return false
+		}
+	}
+
+	return true
 }
 
 func checkProtection(ctx context.Context, store storage.Storage, fileBackend bool) []checkResult {

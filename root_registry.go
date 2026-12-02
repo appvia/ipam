@@ -37,7 +37,7 @@ func (client *Client) transitionRootPoolRegistry(
 			return rootPoolRegistry{}, err
 		}
 
-		if !changed {
+		if !changed && exists {
 			return registry, nil
 		}
 
