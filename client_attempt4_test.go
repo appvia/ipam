@@ -506,19 +506,20 @@ func TestCreatePoolExistingDifferentSpecWritesNothing(t *testing.T) {
 
 func TestCreatePoolIncompleteStatesRetryThenReportWithoutWrites(t *testing.T) {
 	shapes := []struct {
-		name  string
-		shape func(t *testing.T, base storage.Storage)
+		name     string
+		shape    func(t *testing.T, base storage.Storage)
+		preserve bool
 	}{
-		{"pool document without reservations", func(t *testing.T, base storage.Storage) {
+		{name: "pool document without reservations", shape: func(t *testing.T, base storage.Storage) {
 			rawDelete(t, base, reservationsKey("prod"))
 		}},
-		{"reservations without pool document", func(t *testing.T, base storage.Storage) {
+		{name: "reservations without pool document", shape: func(t *testing.T, base storage.Storage) {
 			rawDelete(t, base, poolKey("prod"))
 		}},
-		{"mismatched incarnations", func(t *testing.T, base storage.Storage) {
+		{name: "mismatched incarnations", shape: func(t *testing.T, base storage.Storage) {
 			rawDelete(t, base, reservationsKey("prod"))
 			rawCreateReservations(t, base, "prod", strings.Repeat("b", 32), nil)
-		}},
+		}, preserve: true},
 	}
 
 	for _, shape := range shapes {
@@ -548,6 +549,19 @@ func TestCreatePoolIncompleteStatesRetryThenReportWithoutWrites(t *testing.T) {
 
 			if _, err := admin.Allocate(t.Context(), "prod", AllocationSpec{PrefixLength: 24}); !errors.Is(err, ErrNotFound) {
 				t.Fatalf("Allocate() on incomplete pool = %v, want ErrNotFound", err)
+			}
+
+			if shape.preserve {
+				assertConflictReason(t, admin.DeletePool(t.Context(), "prod"), "pool_incomplete")
+
+				documents, err := admin.readPoolDocuments(t.Context(), "prod")
+				assertNoError(t, err)
+
+				if documents.pool == nil || documents.reservations == nil || documents.usable() {
+					t.Fatalf("split root documents after DeletePool() = %#v", documents)
+				}
+
+				return
 			}
 
 			assertNoError(t, admin.DeletePool(t.Context(), "prod"))
