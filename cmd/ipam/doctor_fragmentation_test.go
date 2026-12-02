@@ -208,14 +208,18 @@ func TestDoctorFragmentationUnsupportedSchemaWarns(t *testing.T) {
 	store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
 
 	res := runDoctor(t, store, "-o", "json")
-	if res.code != exitOK {
-		t.Fatalf("exit %d, want 0; stdout %s stderr %s", res.code, res.stdout, res.stderr)
+	if res.code != exitDoctorFailed {
+		t.Fatalf("exit %d, want %d; stdout %s stderr %s", res.code, exitDoctorFailed, res.stdout, res.stderr)
 	}
 
 	report, i := fragmentationCheck(t, res.stdout, "p")
 	check := report.Checks[i]
 
-	if report.Result != "warn" || check.Status != "WARN" || !strings.Contains(check.Detail, "unsupported schema") || check.Stats != nil {
-		t.Fatalf("result %q, check %+v, want WARN unsupported schema without stats", report.Result, check)
+	if report.Result != "fail" || check.Status != "WARN" || !strings.Contains(check.Detail, "unsupported schema") || check.Stats != nil {
+		t.Fatalf("result %q, check %+v, want FAIL report with WARN unsupported schema without stats", report.Result, check)
+	}
+
+	if root := decodeDoctor(t, res.stdout).find(t, "root-registry", ""); root.Status != statusFail {
+		t.Fatalf("root registry check = %+v, want FAIL", root)
 	}
 }

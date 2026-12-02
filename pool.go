@@ -815,12 +815,32 @@ func (client *Client) ListPools(ctx context.Context) ([]Pool, error) {
 		return nil, err
 	}
 
-	keys, err := client.store.List(ctx, poolsPrefix)
+	documents, unsupported, err := client.listUsablePoolDocuments(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	pools := make([]Pool, 0, len(keys))
+	pools := make([]Pool, len(documents))
+	for index, document := range documents {
+		pools[index] = document.publicPool()
+	}
+
+	if len(unsupported) > 0 {
+		return pools, &UnsupportedPoolsError{PoolIDs: unsupported}
+	}
+
+	return pools, nil
+}
+
+func (client *Client) listUsablePoolDocuments(
+	ctx context.Context,
+) ([]poolDocuments, []string, error) {
+	keys, err := client.store.List(ctx, poolsPrefix)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	documents := make([]poolDocuments, 0, len(keys))
 
 	var unsupported []string
 
@@ -830,33 +850,34 @@ func (client *Client) ListPools(ctx context.Context) ([]Pool, error) {
 			continue
 		}
 
-		pool, getErr := client.GetPool(ctx, poolID)
-		if errors.Is(getErr, ErrNotFound) {
+		poolDocuments, readErr := client.readPoolDocuments(ctx, poolID)
+		if errors.Is(readErr, ErrNotFound) {
 			continue
 		}
 
-		if errors.Is(getErr, ErrUnsupportedSchema) {
+		if errors.Is(readErr, ErrUnsupportedSchema) {
 			unsupported = append(unsupported, poolID)
 
 			continue
 		}
 
-		if getErr != nil {
-			return nil, getErr
+		if readErr != nil {
+			return nil, nil, readErr
 		}
 
-		pools = append(pools, pool)
+		if !poolDocuments.usable() {
+			continue
+		}
+
+		documents = append(documents, poolDocuments)
 	}
 
-	slices.SortFunc(pools, func(left, right Pool) int { return strings.Compare(left.ID, right.ID) })
+	slices.SortFunc(documents, func(left, right poolDocuments) int {
+		return strings.Compare(left.pool.ID, right.pool.ID)
+	})
+	slices.Sort(unsupported)
 
-	if len(unsupported) > 0 {
-		slices.Sort(unsupported)
-
-		return pools, &UnsupportedPoolsError{PoolIDs: unsupported}
-	}
-
-	return pools, nil
+	return documents, unsupported, nil
 }
 
 // UpdatePoolMetadata changes only a pool's description and labels.

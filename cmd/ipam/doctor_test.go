@@ -268,6 +268,150 @@ func TestDoctorHealthyBackendPassesWithoutChangingData(t *testing.T) {
 	}
 }
 
+func TestDoctorAC9AC10RendersRootDiagnosticsWithoutRegistryWrites(t *testing.T) {
+	for _, format := range []string{"json", "table"} {
+		t.Run(format, func(t *testing.T) {
+			mem := memory.New()
+			client := ipam.New(mem)
+
+			for _, pool := range []ipam.PoolSpec{
+				{ID: "alpha", CIDRs: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")}},
+				{ID: "bravo", CIDRs: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")}},
+			} {
+				if _, err := client.CreatePool(t.Context(), pool); err != nil {
+					t.Fatalf("CreatePool(%s): %v", pool.ID, err)
+				}
+			}
+
+			poolData, version, err := mem.Get(t.Context(), "pools/bravo.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			changed := bytes.Replace(poolData, []byte("198.51.100.0/24"), []byte("192.0.2.0/24"), 1)
+			if bytes.Equal(changed, poolData) {
+				t.Fatal("did not replace fixture CIDR")
+			}
+
+			if _, err := mem.PutIfMatch(t.Context(), "pools/bravo.json", changed, version); err != nil {
+				t.Fatal(err)
+			}
+
+			store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
+			res := runDoctor(t, store, "-o", format)
+
+			assertDoctorRows(t, res, format, "fail", exitDoctorFailed,
+				doctorCheck{Check: "backend-classification", Status: statusPass, Detail: verifiedClassificationDetail},
+				doctorCheck{
+					Check:  "root-overlap",
+					Pool:   "alpha,bravo",
+					Status: statusFail,
+					Detail: "usable root pools alpha and bravo overlap in address family 4",
+				})
+
+			for _, write := range store.recordedWrites() {
+				if strings.Contains(write, "pools/.root-registry.json") {
+					t.Fatalf("doctor wrote root registry: %q", write)
+				}
+			}
+		})
+	}
+}
+
+func TestDoctorAC10RendersRegistryUncertaintyAsWarning(t *testing.T) {
+	for _, format := range []string{"json", "table"} {
+		t.Run(format, func(t *testing.T) {
+			mem := newLegacyPoolStore(t)
+
+			registry, version, err := mem.Get(t.Context(), "pools/.root-registry.json")
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			pending := bytes.Replace(registry, []byte(`"state": "active"`), []byte(`"state": "pending"`), 1)
+			if bytes.Equal(pending, registry) {
+				t.Fatal("did not replace fixture lifecycle state")
+			}
+
+			if _, err := mem.PutIfMatch(t.Context(), "pools/.root-registry.json", pending, version); err != nil {
+				t.Fatal(err)
+			}
+
+			store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
+			res := runDoctor(t, store, "-o", format)
+
+			assertDoctorRows(t, res, format, "warn", exitOK,
+				doctorCheck{Check: "backend-classification", Status: statusPass, Detail: verifiedClassificationDetail},
+				doctorCheck{
+					Check:  "root-registry",
+					Pool:   "p",
+					Status: statusWarn,
+					Detail: "root registry entry for p is pending; state may be in progress or interrupted and the range remains reserved",
+				})
+		})
+	}
+}
+
+func TestDoctorRootDiagnosticsPerformZeroMutationCalls(t *testing.T) {
+	mem := newPoolStore(t)
+	store := &recordingStore{Storage: mem}
+
+	report := diagnose(t.Context(), store, false, nil, false)
+	found := false
+
+	for _, check := range report.Checks {
+		if check.Check == "root-registry" && check.Status == statusPass {
+			found = true
+		}
+	}
+
+	if !found {
+		t.Fatalf("report = %+v, want PASS root-registry check", report.Checks)
+	}
+
+	if writes := store.recordedWrites(); len(writes) != 0 {
+		t.Fatalf("root diagnostics writes = %q, want none", writes)
+	}
+}
+
+func TestDoctorAC10RedactsRegistryReadAndDecodeFailures(t *testing.T) {
+	for _, fixture := range []struct {
+		name string
+		data string
+		want string
+	}{
+		{"unsupported", `{"schema_version":2,"kind":"root_pool_registry","roots":[]}`, "unsupported schema"},
+		{"corrupt", `{"private":"registry-marker","schema_version":`, "invalid stored state"},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			mem := memory.New()
+			if _, err := mem.CreateIfAbsent(t.Context(), "pools/.root-registry.json", []byte(fixture.data)); err != nil {
+				t.Fatal(err)
+			}
+
+			store := &inspectingStore{recordingStore: &recordingStore{Storage: mem}, info: protected()}
+
+			res := runDoctor(t, store, "-o", "json")
+			if res.code != exitDoctorFailed {
+				t.Fatalf("exit = %d, want %d: %+v", res.code, exitDoctorFailed, res)
+			}
+
+			check := decodeDoctor(t, res.stdout).find(t, "root-registry", "")
+			if check.Status != statusFail || !strings.Contains(check.Detail, fixture.want) {
+				t.Fatalf("root registry check = %+v, want FAIL containing %q", check, fixture.want)
+			}
+
+			if strings.Contains(res.stdout, "registry-marker") || strings.Contains(res.stdout, fixture.data) {
+				t.Fatalf("doctor disclosed stored registry bytes: %s", res.stdout)
+			}
+
+			if writes := store.recordedWrites(); len(writes) != 0 {
+				t.Fatalf("writes = %q, want none", writes)
+			}
+		})
+	}
+}
+
 func TestDoctorAC41ProbesAuthoritativeAllocationState(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -401,19 +545,23 @@ func TestDoctorUnreadableAllocationsWarnsWithoutWriting(t *testing.T) {
 	}
 
 	res := runDoctor(t, store, "--expect-write", "p", "--expect-write", "q", "-o", "json")
-	if res.code != exitOK {
-		t.Fatalf("exit %d, want 0; stdout %s stderr %s", res.code, res.stdout, res.stderr)
+	if res.code != exitDoctorFailed {
+		t.Fatalf("exit %d, want %d; stdout %s stderr %s", res.code, exitDoctorFailed, res.stdout, res.stderr)
 	}
 
 	report := decodeDoctor(t, res.stdout)
-	if report.Result != "warn" {
-		t.Fatalf("result = %q, want warn", report.Result)
+	if report.Result != "fail" {
+		t.Fatalf("result = %q, want fail", report.Result)
 	}
 
 	for _, pool := range []string{"p", "q"} {
 		if probe := report.find(t, "write-probe", pool); probe.Status != "WARN" {
 			t.Fatalf("write probe %s = %+v, want WARN", pool, probe)
 		}
+	}
+
+	if root := report.find(t, "root-registry", ""); root.Status != statusFail {
+		t.Fatalf("root registry check = %+v, want FAIL", root)
 	}
 
 	if writes := store.recordedWrites(); len(writes) != 0 {
@@ -913,9 +1061,12 @@ func TestDoctorConsentRetainsExistingProbe(t *testing.T) {
 				}
 
 				if wantCode == exitOK {
-					wantCalls := []string{"list pools/", "get pools/p.json", "inspect", "get allocations/p.json", "get reservations/p.json",
-						"put allocations/p.json " + string(probeVersion), "get pools/p.json", "get reservations/p.json",
-						"get allocations/p.json"}
+					wantCalls := []string{
+						"list pools/", "get pools/p.json", "inspect", "get allocations/p.json", "get reservations/p.json",
+						"put allocations/p.json " + string(probeVersion), "list pools/", "get pools/p.json",
+						"get reservations/p.json", "get allocations/p.json", "get pools/.root-registry.json",
+						"get pools/p.json", "get reservations/p.json", "get allocations/p.json",
+					}
 					if !slices.Equal(store.calls, wantCalls) {
 						t.Fatalf("probe/read order = %q, want %q", store.calls, wantCalls)
 					}
