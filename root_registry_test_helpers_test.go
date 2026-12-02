@@ -91,9 +91,10 @@ func (store *staleRootRegistryStore) PutIfMatch(
 
 type unknownRootRegistryStore struct {
 	storage.Storage
-	once    sync.Once
-	creates atomicCounter
-	gets    atomicCounter
+	once              sync.Once
+	landUnknownCreate bool
+	creates           atomicCounter
+	gets              atomicCounter
 }
 
 func (store *unknownRootRegistryStore) Get(
@@ -112,9 +113,8 @@ func (store *unknownRootRegistryStore) CreateIfAbsent(
 	key string,
 	data []byte,
 ) (storage.Version, error) {
-	version, err := store.Storage.CreateIfAbsent(ctx, key, data)
-	if err != nil || key != rootPoolRegistryKey {
-		return version, err
+	if key != rootPoolRegistryKey {
+		return store.Storage.CreateIfAbsent(ctx, key, data)
 	}
 
 	store.creates.Add(1)
@@ -124,17 +124,24 @@ func (store *unknownRootRegistryStore) CreateIfAbsent(
 	store.once.Do(func() { unknown = true })
 
 	if unknown {
+		if store.landUnknownCreate {
+			if _, err := store.Storage.CreateIfAbsent(ctx, key, data); err != nil {
+				return "", err
+			}
+		}
+
 		return "", storage.ErrUnknownOutcome
 	}
 
-	return version, nil
+	return store.Storage.CreateIfAbsent(ctx, key, data)
 }
 
 type unknownPutRootRegistryStore struct {
 	storage.Storage
-	once sync.Once
-	puts atomicCounter
-	gets atomicCounter
+	once           sync.Once
+	landUnknownPut bool
+	puts           atomicCounter
+	gets           atomicCounter
 }
 
 func (store *unknownPutRootRegistryStore) Get(
@@ -154,9 +161,8 @@ func (store *unknownPutRootRegistryStore) PutIfMatch(
 	data []byte,
 	version storage.Version,
 ) (storage.Version, error) {
-	next, err := store.Storage.PutIfMatch(ctx, key, data, version)
-	if err != nil || key != rootPoolRegistryKey {
-		return next, err
+	if key != rootPoolRegistryKey {
+		return store.Storage.PutIfMatch(ctx, key, data, version)
 	}
 
 	store.puts.Add(1)
@@ -166,10 +172,16 @@ func (store *unknownPutRootRegistryStore) PutIfMatch(
 	store.once.Do(func() { unknown = true })
 
 	if unknown {
+		if store.landUnknownPut {
+			if _, err := store.Storage.PutIfMatch(ctx, key, data, version); err != nil {
+				return "", err
+			}
+		}
+
 		return "", storage.ErrUnknownOutcome
 	}
 
-	return next, nil
+	return store.Storage.PutIfMatch(ctx, key, data, version)
 }
 
 type atomicCounter struct {

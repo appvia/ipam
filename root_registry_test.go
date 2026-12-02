@@ -26,8 +26,8 @@ func TestRootRegistryCodecAC15RoundTripsLifecycleOwnership(t *testing.T) {
 		{
 			PoolID: "alpha", Incarnation: "11111111111111111111111111111111", Family: 4,
 			CIDRs: []netip.Prefix{
-				netip.MustParsePrefix("10.2.0.0/16"),
-				netip.MustParsePrefix("10.1.0.0/16"),
+				netip.MustParsePrefix("10.0.0.0/16"),
+				netip.MustParsePrefix("2.0.0.0/8"),
 			},
 			State: rootPoolStatePending,
 		},
@@ -52,8 +52,8 @@ func TestRootRegistryCodecAC15RoundTripsLifecycleOwnership(t *testing.T) {
 	}
 
 	if got := decoded.Roots[0].CIDRs; !reflect.DeepEqual(got, []netip.Prefix{
-		netip.MustParsePrefix("10.1.0.0/16"),
-		netip.MustParsePrefix("10.2.0.0/16"),
+		netip.MustParsePrefix("2.0.0.0/8"),
+		netip.MustParsePrefix("10.0.0.0/16"),
 	}) {
 		t.Fatalf("CIDR order = %v, want sorted canonical CIDRs", got)
 	}

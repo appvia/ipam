@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"slices"
+	"strings"
 )
 
 // EncodeRootPoolRegistry serializes one version 1 root pool registry.
@@ -33,7 +35,7 @@ func EncodeRootPoolRegistry(registry RootPoolRegistry) ([]byte, error) {
 
 	for index := range registry.Roots {
 		registry.Roots[index].CIDRs = slices.Clone(registry.Roots[index].CIDRs)
-		slices.Sort(registry.Roots[index].CIDRs)
+		slices.SortFunc(registry.Roots[index].CIDRs, compareCIDRs)
 	}
 
 	return encode(registry)
@@ -82,6 +84,33 @@ func DecodeRootPoolRegistry(data []byte) (RootPoolRegistry, error) {
 	}
 
 	return registry, nil
+}
+
+func compareCIDRs(left, right string) int {
+	leftPrefix, leftErr := netip.ParsePrefix(left)
+	rightPrefix, rightErr := netip.ParsePrefix(right)
+
+	if leftErr != nil || rightErr != nil {
+		if leftErr == nil {
+			return -1
+		}
+
+		if rightErr == nil {
+			return 1
+		}
+
+		return strings.Compare(left, right)
+	}
+
+	if comparison := leftPrefix.Addr().Compare(rightPrefix.Addr()); comparison != 0 {
+		return comparison
+	}
+
+	if leftPrefix.Bits() != rightPrefix.Bits() {
+		return leftPrefix.Bits() - rightPrefix.Bits()
+	}
+
+	return strings.Compare(left, right)
 }
 
 func requireJSONEOF(decoder *json.Decoder) error {

@@ -69,71 +69,103 @@ func TestRootRegistryTransitionAC10RetriesStaleVersions(t *testing.T) {
 func TestRootRegistryTransitionAC10RereadsUnknownConditionalWrite(t *testing.T) {
 	t.Parallel()
 
-	base := memory.New()
-	store := &unknownRootRegistryStore{Storage: base}
-	client := New(store, WithSleeper(noSleep))
-
-	result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
-		Seed: func(context.Context) (rootPoolRegistry, error) {
-			return rootPoolRegistry{}, nil
-		},
-		Apply: addTestRegistryEntry("alpha"),
-	})
-	if err != nil {
-		t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
+	tests := []struct {
+		name        string
+		land        bool
+		wantCreates int
+		wantGets    int
+	}{
+		{name: "landed", land: true, wantCreates: 1, wantGets: 2},
+		{name: "not landed", wantCreates: 2, wantGets: 3},
 	}
 
-	if len(result.Roots) != 1 || result.Roots[0].PoolID != "alpha" {
-		t.Fatalf("transition result = %#v", result)
-	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	if got := store.creates.Load(); got != 1 {
-		t.Fatalf("CreateIfAbsent calls = %d, want 1", got)
-	}
+			base := memory.New()
+			store := &unknownRootRegistryStore{Storage: base, landUnknownCreate: test.land}
+			client := New(store, WithSleeper(noSleep))
 
-	if got := store.gets.Load(); got != 2 {
-		t.Fatalf("Get calls = %d, want initial read and unknown-outcome reread", got)
+			result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
+				Seed: func(context.Context) (rootPoolRegistry, error) {
+					return rootPoolRegistry{}, nil
+				},
+				Apply: addTestRegistryEntry("alpha"),
+			})
+			if err != nil {
+				t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
+			}
+
+			if len(result.Roots) != 1 || result.Roots[0].PoolID != "alpha" {
+				t.Fatalf("transition result = %#v", result)
+			}
+
+			if got := store.creates.Load(); got != test.wantCreates {
+				t.Fatalf("CreateIfAbsent calls = %d, want %d", got, test.wantCreates)
+			}
+
+			if got := store.gets.Load(); got != test.wantGets {
+				t.Fatalf("Get calls = %d, want %d", got, test.wantGets)
+			}
+		})
 	}
 }
 
 func TestRootRegistryTransitionAC15RereadsUnknownCASOwnership(t *testing.T) {
 	t.Parallel()
 
-	base := memory.New()
-
-	initial, err := encodeRootPoolRegistry(rootPoolRegistry{Roots: []rootPoolRegistryEntry{
-		{
-			PoolID: "existing", Incarnation: "00000000000000000000000000000000", Family: 4,
-			CIDRs: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, State: rootPoolStateActive,
-		},
-	}})
-	if err != nil {
-		t.Fatalf("encode initial registry: %v", err)
+	tests := []struct {
+		name     string
+		land     bool
+		wantPuts int
+		wantGets int
+	}{
+		{name: "landed", land: true, wantPuts: 1, wantGets: 2},
+		{name: "not landed", wantPuts: 2, wantGets: 3},
 	}
 
-	if _, err := base.CreateIfAbsent(t.Context(), rootPoolRegistryKey, initial); err != nil {
-		t.Fatalf("seed initial registry: %v", err)
-	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
 
-	store := &unknownPutRootRegistryStore{Storage: base}
-	client := New(store, WithSleeper(noSleep))
+			base := memory.New()
 
-	result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
-		Apply: addTestRegistryEntry("alpha"),
-	})
-	if err != nil {
-		t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
-	}
+			initial, err := encodeRootPoolRegistry(rootPoolRegistry{Roots: []rootPoolRegistryEntry{
+				{
+					PoolID: "existing", Incarnation: "00000000000000000000000000000000", Family: 4,
+					CIDRs: []netip.Prefix{netip.MustParsePrefix("203.0.113.0/24")}, State: rootPoolStateActive,
+				},
+			}})
+			if err != nil {
+				t.Fatalf("encode initial registry: %v", err)
+			}
 
-	if len(result.Roots) != 2 || result.Roots[0].PoolID != "alpha" {
-		t.Fatalf("transition result = %#v", result)
-	}
+			if _, err := base.CreateIfAbsent(t.Context(), rootPoolRegistryKey, initial); err != nil {
+				t.Fatalf("seed initial registry: %v", err)
+			}
 
-	if got := store.puts.Load(); got != 1 {
-		t.Fatalf("PutIfMatch calls = %d, want 1", got)
-	}
+			store := &unknownPutRootRegistryStore{Storage: base, landUnknownPut: test.land}
+			client := New(store, WithSleeper(noSleep))
 
-	if got := store.gets.Load(); got != 2 {
-		t.Fatalf("Get calls = %d, want initial read and unknown-outcome reread", got)
+			result, err := client.transitionRootPoolRegistry(t.Context(), rootRegistryTransition{
+				Apply: addTestRegistryEntry("alpha"),
+			})
+			if err != nil {
+				t.Fatalf("transitionRootPoolRegistry() unexpected error: %v", err)
+			}
+
+			if len(result.Roots) != 2 || result.Roots[0].PoolID != "alpha" {
+				t.Fatalf("transition result = %#v", result)
+			}
+
+			if got := store.puts.Load(); got != test.wantPuts {
+				t.Fatalf("PutIfMatch calls = %d, want %d", got, test.wantPuts)
+			}
+
+			if got := store.gets.Load(); got != test.wantGets {
+				t.Fatalf("Get calls = %d, want %d", got, test.wantGets)
+			}
+		})
 	}
 }
