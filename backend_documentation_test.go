@@ -94,6 +94,38 @@ func TestBackendSupportLinks(t *testing.T) {
 	requireDocumentation(t, endpointComment, supportedBackendsURL)
 }
 
+func TestPoolDocumentationStructure(t *testing.T) {
+	t.Run("AC-11: local links and Markdown fences", func(t *testing.T) {
+		readme := readDocumentation(t, "README.md")
+		poolDocs := readDocumentation(t, "docs/resources/pool.md")
+
+		if !strings.Contains(readme, "](docs/resources/pool.md)") {
+			t.Fatal("README does not link to the pool CIDR documentation")
+		}
+
+		markdownSection(t, readme, "## Storage layout")
+		markdownSection(t, readme, "### ipam doctor")
+
+		for _, link := range []string{
+			"](../../README.md#storage-layout)",
+			"](../../README.md#ipam-doctor)",
+		} {
+			if !strings.Contains(poolDocs, link) {
+				t.Errorf("pool documentation does not link to %s", link)
+			}
+		}
+
+		for path, markdown := range map[string]string{
+			"README.md":              readme,
+			"docs/resources/pool.md": poolDocs,
+		} {
+			if fences := strings.Count(markdown, "```"); fences%2 != 0 {
+				t.Errorf("%s has an unclosed Markdown fence (%d total)", path, fences)
+			}
+		}
+	})
+}
+
 func readDocumentation(t *testing.T, path string) string {
 	t.Helper()
 

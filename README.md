@@ -17,6 +17,10 @@ allocations are taken from. Pool IDs are lowercase letters, digits and
 hyphens, 1 to 63 characters, starting and ending with a letter or digit.
 
 **Root pool.** A pool created with explicit CIDRs, for example `10.0.0.0/8`.
+A root pool is rejected when any of its canonical CIDRs intersects a root pool
+of the same address family in the same store. See [Pool CIDR
+rules](docs/resources/pool.md) for the scope of that check, the internal
+registry and the read-only diagnostics provided by `ipam doctor`.
 
 **Parent pool and child pool.** A child pool is carved out of a parent pool,
 either as the next free block of a prefix length or as one explicit CIDR. The
@@ -58,6 +62,12 @@ document per pool, below an optional prefix:
 | `pools/<id>.json` | the pool definition | `CreatePool`, `UpdatePoolMetadata`, `DeletePool` |
 | `reservations/<id>.json` | legacy allocation state before migration | bridge writes before cutover |
 | `allocations/<id>.json` | allocation state after migration | `Allocate`, `Release`, `UpdateAllocationMetadata`, and pool create/delete after cutover |
+| `pools/.root-registry.json` | internal root-range coordination state | root pool create and delete |
+
+The root registry reserves root ranges while they are pending, active or being
+deleted. It is an internal document, is excluded from ordinary pool listing and
+must not be edited directly. See [Pool CIDR rules](docs/resources/pool.md) for
+the root overlap boundary.
 
 Splitting them means that allocating never touches the pool definition, so an
 identity that may only allocate needs no write access to `pools/*`.
@@ -415,12 +425,19 @@ permission or conditional-write enforcement.
 | `backend` | `pools/` is listable and a pool document readable | | listing or reading fails |
 | `data-protection` | versioning or soft delete is on | state unknown (no permission to read it, Azurite), or a `file://` backend | both are known to be off |
 | `hierarchical-namespace` | flat namespace | unknown | Azure hierarchical namespace (Data Lake Gen2) is on |
+| `root-overlap` (per pair) | no same-store, same-family usable roots intersect | never | usable root pools have an intersecting canonical CIDR; both affected IDs are reported |
+| `root-registry` | usable roots and stored coordination state are consistent | a pending or deleting transition may still be in progress | registry state is absent, invalid or inconsistent with usable roots |
 | `write-probe` (per pool) | conditional writes honoured, or write denied | probe skipped: no consent for an unverified backend, or allocation-state document missing or unreadable | the backend ignored a conditional write, or an `--expect-write`/`--expect-no-write` assertion failed |
 | `fragmentation` (per pool) | statistics read, index below the WARN threshold | fragmentation index >= 0.5 with capacity >= 4, or statistics unavailable (not found, unsupported schema, read error) | never |
 
 Both table and JSON output start with the textual `backend-classification` row.
 Any FAIL makes the overall result `fail` and exits 6; warnings alone yield
 `warn` and exit 0. Unverified backends remain unverified even with consent.
+The root-overlap and root-registry checks are read-only: they report legacy
+overlap and coordination inconsistencies but never create, replace, delete or
+repair stored data. They inspect the current snapshot, so an interrupted or
+in-progress transition can be reported for operator review rather than repaired
+automatically.
 
 Without operator consent for an unverified backend, doctor continues available
 read-only backend, protection and fragmentation checks but never attempts a write
