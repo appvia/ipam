@@ -119,6 +119,35 @@ func TestClientPoolAndAllocationAPI(t *testing.T) {
 	}
 }
 
+func TestAC12AllocationReadersRejectInvalidClients(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name   string
+		client *Client
+	}{
+		{name: "nil client", client: nil},
+		{name: "no storage", client: New(nil)},
+		{name: "negative max attempts", client: New(memory.New(), WithMaxAttempts(-1))},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name+" GetAllocation", func(t *testing.T) {
+			_, err := test.client.GetAllocation(t.Context(), "pool-a", testAllocationID)
+			if !errors.Is(err, ErrInvalidArgument) {
+				t.Fatalf("GetAllocation() error = %v, want ErrInvalidArgument", err)
+			}
+		})
+
+		t.Run(test.name+" ListAllocations", func(t *testing.T) {
+			_, err := test.client.ListAllocations(t.Context(), "pool-a")
+			if !errors.Is(err, ErrInvalidArgument) {
+				t.Fatalf("ListAllocations() error = %v, want ErrInvalidArgument", err)
+			}
+		})
+	}
+}
+
 func TestAllocateConcurrentGeneratedIDs(t *testing.T) {
 	t.Parallel()
 
