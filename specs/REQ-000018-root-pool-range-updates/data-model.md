@@ -58,10 +58,15 @@ partially assembled from one document.
 | `family` | Existing 4/6 family. |
 | `parent` | Existing child carve-out identity or null for roots. |
 | `description`, `labels`, `strategy` | Existing metadata/policy behavior. |
-| no `cidrs` | Named ranges are not duplicated here; consumers obtain them from authoritative allocation-state v4. |
+| no authoritative `cidrs` | Consumers obtain current names and ranges only from authoritative allocation-state v4. |
+| `migration_cidrs` | Frozen canonical CIDR list copied from the legacy pool definition when the v3 marker is written. It is non-authoritative migration evidence used only to resume a marker-v3/pre-v4 interruption, including a child's single resolved carve-out. It is never read as the current range set once v4 exists and is never changed by a range update. |
 
 The v3 marker is written by migration before v4 state so an old client cannot
-read or update a migrated pool's metadata while silently omitting names.
+read or update a migrated pool's metadata while silently omitting names. A new
+client that sees v3 plus pre-v4 state fails closed with
+`range_migration_unresolved`; it never treats `migration_cidrs` as a public
+range set. Migration resumes from that frozen source and verifies it still
+matches any surviving legacy state or parent carve-out before writing v4.
 
 ### Allocation state, schema v4
 
@@ -70,7 +75,7 @@ Schema v4 extends the existing v3 fields with:
 | Field | Shape | Rules | Trace |
 | --- | --- | --- | --- |
 | `ranges` | Name-keyed named range object | One or more deterministic entries, canonical and valid. Authoritative after migration. | FR-1..FR-7, AC-1..AC-7 |
-| `range_revision` | 32 lowercase hex | Operation ID for the latest committed range state; unchanged by allocation/release/policy writes. | FR-30, FR-31, AC-39..AC-42 |
+| `range_revision` | 32 lowercase hex | Opaque CAS fence. A successful range update writes its operation ID; a recovery takeover writes a new ID without changing ranges. Unrelated allocation/release/policy writes preserve it. | FR-30, FR-31, AC-39..AC-42 |
 | `allocations` | Existing ID map | Every CIDR must be wholly inside the resulting range set. | FR-9, FR-15, AC-11, AC-12, AC-51 |
 | `cooldown`, `released` | Existing policy state | Preserved byte-semantically as applicable across range-only updates. | FR-11, AC-14 |
 
@@ -83,6 +88,7 @@ The v1 fields remain for `active`, `pending` and `deleting`. v2 adds:
 
 | Field | Shape | Meaning |
 | --- | --- | --- |
+| `range_migration` | `in_progress` or `complete` | Store-wide named-range cutover state. Version 2 is selected at the start of `MigrateRanges`; `complete` is the evidence that new pools and children must be created directly as v3/v4. Creates fail closed while migration is in progress. |
 | `state` | plus `updating` | The root's range update transaction has reserved source and destination. |
 | `update_id` | 32 lowercase hex | Owns exactly one transition. Empty outside `updating`. |
 | `source_cidrs` | Canonical strings | Last committed CIDR set. |
@@ -153,9 +159,17 @@ always a failure (FR-9, FR-15; AC-11, AC-12, AC-51).
    A same-pool range/allocate/carve-out loser re-reads and retries or returns
    conflict according to existing attempt limits.
 4. A migration rerun performs no write when the v3/v4 pair is already equivalent.
-5. A root registry `updating` transaction either matches v4 state's committed
-   revision, completes to active, or matches no commit and rolls back. It is
-   never resolved by another operation's ID.
-6. An unsupported child update, migration-required update or any validation
+5. A root registry `updating` transaction is recoverable without a clock. The
+   recovering caller rereads v4 state, then CASes the current state to a fresh
+   fence revision without changing ranges. If the stale state CAS had already
+   committed, the recovery completes the destination; otherwise the fencing CAS
+   makes every stale `PutIfMatch` lose and the registry transition returns to
+   source. Recovery runs when a next update of that root, a root create or
+   overlap check, or `ipam doctor` encounters the record.
+6. Before registry v2 exists, new roots and children use legacy pool/state
+   formats. A v2 registry with `range_migration: in_progress` rejects new
+   creates. After it becomes `complete`, new roots and children are created
+   directly as v3/v4 and never re-enter `range_migration_required`.
+7. An unsupported child update, migration-required update or any validation
    failure occurs before the first storage write (AC-24, AC-25, AC-33, AC-46,
    AC-47).

@@ -41,17 +41,30 @@ across processes and with `withoutPoolLocks`.
 **Decision**: Extend the existing registry to v2. An `updating` entry contains a
 random operation ID and the source and destination CIDR sets. Overlap checks
 reserve their union. The state CAS stamps the operation ID; exact observation
-allows completion or rollback after uncertain responses.
+allows completion or rollback after uncertain responses. The registry itself is
+the store-level named-range migration marker: `MigrateRanges` selects v2 at
+cutover start, sets migration `in_progress`, and changes it to `complete` only
+after every pool is v3/v4.
 
 **Rationale**: Same-root state CAS handles allocators and update/update races;
 the registry handles different-root overlap. The operation stamp prevents one
 updater from completing or rolling back another updater's transition
 (FR-8, FR-30, FR-31; AC-41, AC-42, AC-52).
 
+Abandoned `updating` records are recoverable without clocks. A later same-root
+update, root create/overlap check or `ipam doctor` fences the current v4 state by
+CASing a fresh revision over otherwise identical state. If the old state CAS
+had committed, recovery activates its destination; otherwise the fence makes
+that stale CAS fail and recovery restores the source. The operation can resume
+from exact rereads and version contention; ownership and expiry rules are not
+needed.
+
 **Alternatives rejected**: replacing the registry CIDRs without an operation
 record leaves no safe recovery; a second lock document is unnecessary and
 introduces expiry/ownership hazards; a global lock would reduce availability
-and still not solve the state CAS without the same protocol.
+and still not solve the state CAS without the same protocol; relying on a lease
+clock or making stale records permanent would respectively depend on time and
+make false contention unbounded.
 
 ### D3 - Replace the complete named set
 
@@ -65,33 +78,48 @@ FR-13).
 implement FR-5, FR-7 and AC-50; incremental deltas invite stale-key merges that
 would silently lose concurrent updates.
 
+The CLI exposes explicit `--add-range`, `--remove-range` and `--rename-range`
+mutators so a forgotten name cannot silently become a removal. Whole-set
+replacement requires both `--replace-ranges` and repeatable `--range`; range
+mutators cannot be combined with each other family or policy/metadata flags.
+
 **Alternatives rejected**: a sequence of add/remove operations can expose
 intermediate invalid state and fails AC-52; stale-map merging can violate
-AC-42; unkeyed positional lists cannot represent stable rename semantics.
+AC-42; unkeyed positional lists cannot represent stable rename semantics;
+implicit whole-set replacement by omitting CLI names is too easy to misuse.
 
 ### D4 - Explicit, resumable schema migration
 
 **Decision**: `MigrateRanges` is an explicit operator action after all clients
-are upgraded. It CAS-writes the v3 pool marker first and then establishes the
-v4 state, or resumes an equivalent transition. Pre-migration reads and
-allocations synthesize deterministic names without persistence (FR-23).
+are upgraded. It first records registry v2 migration `in_progress`, then
+CAS-writes each v3 pool marker with a frozen non-authoritative
+`migration_cidrs` source and establishes equivalent v4 state. A v3 marker plus
+pre-v4 state fails closed to a new client; the rerun resumes from the frozen
+source, verifies surviving legacy evidence and completes v4. Registry migration
+becomes `complete` after all existing pools, so later root and child creation
+uses v3/v4 directly. Pre-migration reads and allocations synthesize
+deterministic names without persistence (FR-23).
 
 **Rationale**: The pool v3 marker guarantees an old client cannot perform a
 metadata-only or policy write that drops names, closing a gap that v4 state
 alone would leave. A per-pool report is consistent with the existing
 allocation migration and permits a safe rerun (FR-24, FR-25, AC-43..AC-45).
 
-**Alternatives rejected**: migration on read would violate FR-23; retaining
-authoritative ranges in both legacy and v4 documents creates divergent state;
-an automatic big-bang store rewrite is not resumable and is harder to audit.
+**Alternatives rejected**: migration on read would violate FR-23; writing a v3
+marker without a frozen resume source loses the only CIDR evidence in a crash
+window; retaining authoritative ranges in legacy and v4 documents creates
+divergent state; selecting v3/v4 from the first new pool rather than a store
+marker can create a partial cutover; an automatic big-bang store rewrite is not
+resumable and is harder to audit.
 
 ### D5 - Implement one provider name-keyed map over the library API
 
 **Decision**: In `appvia/terraform-provider-ipam`, replace the legacy pool
-`cidrs` update input with a `ranges` map keyed by range name. Each object has
-exactly one `cidr` or future `prefix_length`. The provider keeps `cidrs` as a
-computed flat set, supplies a schema state upgrader, and calls the same
-library update for all root changes (FR-1, FR-27).
+`cidrs`, `cidr` and `prefix_length` update inputs with one `ranges` map keyed by
+range name. Each object has exactly one `cidr` or `prefix_length`; legacy scalar
+attributes become deprecated computed compatibility values for state only. The
+provider keeps `cidrs` as a computed flat set, supplies a schema state upgrader,
+and calls the same library update for all root changes (FR-1, FR-27).
 
 **Rationale**: Map keys are Terraform's stable element identity, so add/remove,
 CIDR change and rename remain observable and can update without replacement.
@@ -101,10 +129,16 @@ This follows the provider's centralised resource model and library error mapper.
 rename; keeping `cidrs` mutable could not preserve names; provider-side
 validation alone would not protect library or CLI callers.
 
+Provider plan normalization and the library's create re-run use the same
+request matcher: a prefix-length request equals a stored explicit CIDR when
+their prefix lengths match. This makes a child configuration rewrite from
+legacy `prefix_length` to `ranges = { ... }` a no-change plan (AC-37).
+
 ### D6 - Keep child range updates unavailable until a follow-on
 
-**Decision**: The range model and provider schema are child-capable, but every
-update of an existing child's named set returns
+**Decision**: The range model and provider schema are child-capable, but a child
+create accepts exactly one named range and every update of an existing child's
+named set returns
 `unsupported_child_range_update` before storage writes. Child creation and
 migration retain one named explicit entry, while the request model permits a
 future prefix-length range (FR-3, FR-28).
@@ -129,20 +163,23 @@ allocation movement and exceed scope.
   is stable/safe in CLI, JSON and Terraform keys (FR-2; AC-33).
 - **ASM-3**: `range_revision` is an opaque 128-bit random identifier encoded as
   32 lowercase hexadecimal characters and generated by the same client entropy
-  source as pool incarnations. Reason: it identifies one CAS update without
-  depending on clocks (FR-30, FR-31; AC-39..AC-42).
+  source as pool incarnations. A range commit and a recovery fence each select a
+  fresh value. Reason: it fences one exact state CAS without depending on
+  clocks (FR-30, FR-31; AC-39..AC-42).
 - **ASM-4**: A no-change range replacement returns the current `Pool` and performs
   zero storage writes. Reason: this matches create/allocation idempotency and
   satisfies AC-15/AC-49 without a new outcome type.
-- **ASM-5**: The CLI replaces the complete set with repeatable
-  `--range NAME=CIDR`; removing a name is represented by omitting it. The
-  command refuses no ranges and reads back the updated pool for its output.
-  Reason: one full desired-set shape aligns CLI, library and provider (FR-1,
-  FR-4, FR-16; AC-1, AC-10, AC-15).
-- **ASM-6**: Provider legacy `cidrs`, `cidr` and `prefix_length` are retained only
-  as compatibility/computed state inputs needed by the state upgrader and child
-  creation; `ranges` is the authoritative pool update input. Reason: this meets
-  FR-27 without deleting consumers' computed flat output (AC-31, AC-32, AC-37).
+- **ASM-5**: CLI range changes use `--add-range`, `--remove-range` and
+  `--rename-range`; omission means removal only with the explicit
+  `--replace-ranges` plus `--range NAME=CIDR` whole-set form. Range mutators and
+  policy/metadata flags are mutually exclusive usage inputs. Reason: explicit
+  mutation avoids accidental removal while the library still receives one
+  complete set (FR-1, FR-4, FR-16; AC-1, AC-10, AC-15).
+- **ASM-6**: `ranges` is the only Terraform range input. Legacy `cidrs`, `cidr`
+  and `prefix_length` remain deprecated computed/state values where needed by
+  existing state; child creation also uses `ranges`. Reason: one input removes
+  ambiguous create paths while preserving state upgrade and flat consumers
+  (AC-31, AC-32, AC-37).
 - **ASM-7**: A committed state CAS may return success even if the later registry
   activation CAS cannot complete. The still-`updating` registry conservatively
   reserves its union and is finished by retry/recovery. Reason: returning
@@ -158,6 +195,24 @@ allocation movement and exceed scope.
   allocation state is upgraded in place; a legacy pool follows the existing
   create-new-state/delete-old-state sequence under the v3 marker. Reason: the
   codebase still contains the bridge for both forms (FR-22, FR-23; AC-27..AC-30).
+- **ASM-10**: A v3 marker retains the original canonical CIDRs in a
+  non-authoritative `migration_cidrs` field. Reason: it is the deterministic
+  resume source if migration stops before v4 commits, and must never be exposed
+  as a partially migrated public range set (FR-22..FR-25; AC-27..AC-30).
+- **ASM-11**: Registry v2 with `range_migration` is the store-level format
+  marker. Reason: new pool/child format selection needs one durable fact, and
+  starting v2 in `MigrateRanges` cuts off old clients during the explicit
+  cutover rather than on an incidental create (FR-23..FR-25).
+- **ASM-12**: Stale `updating` takeover is initiated by the next same-root
+  update, a root create/overlap check that meets the record, or `ipam doctor`.
+  Reason: these are the existing operator and coordination paths that already
+  observe registry consistency, and a fencing CAS needs no clock or lease
+  (FR-31; AC-41, AC-42, AC-52).
+- **ASM-13**: Named-range migration is one-way. Rollback to pre-v3 clients is
+  unsupported because no safe client downgrade can be promised after v3/v4
+  writes. Reason: operators recover interrupted migration forward, while a
+  pre-migration object restore would require external backup policy and
+  impossible consistency guarantees (FR-24, FR-25; AC-43..AC-45).
 
 ## Adapted `speckit-analyze` findings (passes A-D and F)
 
@@ -175,10 +230,18 @@ and this file. Pass E was omitted by the pipeline rules.
 | F - Inconsistency | NFR-1 requires every update "failure" to preserve the previous state, while AC-52 permits a request that may have committed before an unknown response to resolve to the complete new state. | Propose a minimal NFR-1 edit distinguishing definite pre-commit failure from unknown-outcome reread; preserve AC-52 and all numbered identifiers. |
 | F - Inconsistency | Existing terms `CIDRs`, `ranges` and `range requests` can describe the same address. | `data-model.md` defines `Ranges` as authoritative named entries and `CIDRs` as a derived flat view only. No AC is renamed. |
 | F - Inconsistency | Provider is named by the spec but is not listed under the `ipam` product's code repos. | The separate registered `terraform-provider-ipam` repo is made explicit in the plan and ADR-0001; no outcome change. |
+| C - Underspecification (review redraft) | A v3 pool marker removes the legacy CIDR copy before v4 exists. | ASM-10 retains only non-authoritative frozen migration evidence and requires new clients to return `range_migration_unresolved` until rerun completes v4. |
+| C - Underspecification (review redraft) | An abandoned `updating` registry record has no clock-free takeover. | ASM-12 and D2 define CAS fencing, exact-owner registry recovery and the three recovery entry points. |
+| C - Underspecification (review redraft) | New pool format choice and the registry v2 transition are not tied to a store-level fact. | ASM-11 makes registry v2 the explicit migration marker with `in_progress` and `complete`. |
+| F - Inconsistency (review redraft) | A child prefix-length configuration and its resolved CIDR state can diff despite matching existing create semantics. | D5 uses the existing `matchesRequest` rule in provider planning and library create re-runs. |
+| B - Ambiguity (review redraft) | CLI omission and policy flags can partially or silently mutate the desired set. | ASM-5 selects explicit mutators, opt-in whole-set replacement and usage-level mutual exclusion. |
 
 One `(proposed)` edit narrows NFR-1 to definite pre-commit failures and states
 the existing AC-52 unknown-outcome rule explicitly. All other unresolved details
-are implementation choices inside the approved outcome.
+are implementation choices inside the approved outcome. Migration crash,
+registry takeover, format selection, child-prefix equality, CLI mutation and
+one-way rollback findings from PR review are resolved in the design; they do
+not change approved AC/FR identifiers or outcomes.
 
 ## Open blockers
 

@@ -17,7 +17,12 @@ this record; overlap checks reserve the union of both sets. It then CASes v4
 state with the same operation ID. Exact reread evidence permits only that
 operation to commit-complete or roll back. Once state commits, the registry may
 remain conservatively `updating` after an activation failure and a retry can
-finish it.
+finish it. A later operation can safely take over an abandoned record without a
+clock: it CAS-fences the current v4 state at a new revision without changing
+range/use data. If the old update had committed, exact observation activates its
+destination. Otherwise the fence invalidates every stale prior-version state
+CAS and the exact old registry record is restored to its source. Next same-root
+updates, root create/overlap checks and `ipam doctor` invoke this recovery.
 
 ## Alternatives considered
 
@@ -34,4 +39,6 @@ Global root decisions retain a small contention point. A crash can temporarily
 reserve a union of old and new ranges, favouring false contention over duplicate
 use. Operation IDs and exact-state observation avoid clocks, leases and unsafe
 peer recovery. Allocation/child carve-out races on the updated pool are decided
-by the v4 state CAS, not by the registry.
+by the v4 state CAS, not by the registry. Fault-store coverage must include
+death before state commit, after commit, during registry activation, and during
+fencing; recovery remains conservative under repeated unknown outcomes.

@@ -16,9 +16,11 @@ forbids partially applied updates.
 After named-range migration, allocation-state schema v4 owns the complete named
 set and range revision beside allocations, child carve-outs, cooldown and
 released records. Pool-definition schema v3 is identity/parent/policy/metadata
-and carries no CIDR copy. Public `Pool` values are assembled from v3 metadata
-plus v4 ranges. An allocation, carve-out or range CAS changes one state version;
-the winner is final and every loser re-reads/revalidates.
+and carries no authoritative CIDR copy. A frozen `migration_cidrs` field exists
+only to resume a marker-v3/pre-v4 interruption and is never used as a live or
+public range set. Public `Pool` values are assembled from v3 metadata plus v4
+ranges. An allocation, carve-out or range CAS changes one state version; the
+winner is final and every loser re-reads/revalidates.
 
 ## Alternatives considered
 

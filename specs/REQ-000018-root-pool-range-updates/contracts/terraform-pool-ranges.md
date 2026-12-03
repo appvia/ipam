@@ -25,9 +25,11 @@ pool by its existing `id` and is not named or structured as root-only
 (FR-3, FR-4, FR-28, FR-29).
 
 `cidrs` remains a computed flat set for existing consumers. `family` remains
-computed. Legacy `cidr` and `prefix_length` input compatibility is limited to
-child creation/state transition; they are not the update input once `ranges`
-exists (FR-27; AC-32).
+computed. `ranges` is the only configurable range input. Legacy `cidr` and
+`prefix_length` attributes become deprecated computed compatibility values;
+they remain readable by the state upgrader but produce configuration
+diagnostics telling users to migrate to `ranges` (FR-27; AC-32). Child creation
+uses the same `ranges` attribute, not a legacy input.
 
 ## Planning
 
@@ -35,6 +37,12 @@ exists (FR-27; AC-32).
   replacement modifiers.
 - `ranges` never uses `RequiresReplace` for a root. Its map/object subfields
   are compared by canonical name and CIDR.
+- A child `ranges` value whose `prefix_length` equals the stored child's
+  explicit CIDR prefix length is semantically equal. The provider's diff and
+  the library create re-run use the same `matchesRequest` rule: exact CIDR for
+  an explicit request, or equal prefix length for a prefix-length request. A
+  config rewrite from legacy `prefix_length = 24` to the named prefix request is
+  therefore a no-change plan (AC-37).
 - Remove name + add different name for the same canonical CIDR is recognised
   by the library update as rename and plans no replacement (AC-36).
 - A child range difference adds an error diagnostic in configuration/plan
@@ -53,6 +61,9 @@ The provider resource schema version is advanced. Its state upgrader:
 3. Writes name-keyed `ranges` for every legacy entry.
 4. Preserves `id`, parent, family, policy, metadata and import identity.
 5. Populates `cidrs` as computed output from the named set.
+6. For a prefix-length child, records the resolved explicit CIDR in state while
+   retaining the request semantic needed to compare a configuration value of
+   that prefix length as equivalent.
 
 No storage object is created or replaced by Terraform state upgrade. A refresh
 of an existing pre-migration pool reads deterministic synthetic names; applying
@@ -97,8 +108,12 @@ stored JSON (FR-17, FR-18; C-I.2; NFR-5).
   rejection, invalid union and computed `cidrs`.
 - State-upgrader fixtures for root multi-CIDR and child explicit/prefix states;
   100 deterministic repetitions produce identical default names and no replace.
+  Include the rewrite from legacy `prefix_length = 24` to the named entry
+  `ranges = { <default-name> = { prefix_length = 24 } }` against stored CIDR
+  `192.0.2.0/24`; it must plan no change and perform no write.
 - Acceptance tests against the local backend: in-place addition/removal/change,
-  rejected used removal, rename, no-op and child rejection with allocation
+  rejected used removal, rename, no-op, child rejection and a child create with
+  multiple named entries rejected before a parent carve-out, with allocation
   identity preservation.
 - Error mapping tests for all seven categories and old-schema refusal.
 - `make docs` regenerates resource/data-source docs and examples; generated

@@ -12,14 +12,17 @@ allocation-state document the single CAS source of truth for a pool's ranges,
 allocations and child carve-outs. A range update is one CAS on that document;
 root updates first reserve their complete proposed and retained range sets in
 the existing root registry, which is extended from v1 to v2 with an `updating`
-transaction record. A successful allocation-state CAS therefore cannot race a
-range removal, and a successful registry CAS prevents another root from
-claiming overlapping address space. Existing pools are converted by one
-explicit, idempotent migration after all clients are upgraded; pre-migration
-clients present deterministic synthetic names without writing. The library,
-Cobra CLI and `appvia/ipam` Terraform provider expose the same named-set and
-error contract. This satisfies AC-1..AC-52, including provider state upgrade,
-in-place updates, unsupported child updates and concurrency.
+transaction record and clock-free recovery fencing. A successful
+allocation-state CAS therefore cannot race a range removal, and a successful
+registry CAS prevents another root from claiming overlapping address space.
+Existing pools are converted by one explicit, idempotent migration after all
+clients are upgraded; the v3 marker retains non-authoritative frozen source
+CIDRs so an interruption before v4 cannot lose the only range evidence.
+Pre-migration clients present deterministic synthetic names without writing,
+and registry v2 records when the whole store can create only v3/v4 pools. The
+library, Cobra CLI and `appvia/ipam` Terraform provider expose the same named-set
+and error contract. This satisfies AC-1..AC-52, including provider state
+upgrade, in-place updates, unsupported child updates and concurrency.
 
 ## Technical context
 
@@ -41,10 +44,11 @@ separate registered product but is the provider named by the approved spec.
 
 **Storage**: Existing S3, Azure Blob, local and memory stores only. Pool ranges
 move into schema-v4 `allocations/<id>.json`; the pool definition becomes schema
-v3 with identity, parent, policy and metadata but no authoritative ranges. The
-existing `pools/.root-registry.json` remains the global root coordination
-object and gains v2 fields. No backend, endpoint, credential or permission
-category is added.
+v3 with identity, parent, policy and metadata but no authoritative ranges. It
+retains frozen, explicitly non-authoritative `migration_cidrs` as resume
+evidence. The existing `pools/.root-registry.json` remains the global root
+coordination object and gains v2 migration/fencing fields. No backend, endpoint,
+credential or permission category is added.
 
 **Testing**: Existing Go/race/cross-platform/storage-contract and CLI suites;
 provider unit and Terraform acceptance suites, generated-doc validation and
@@ -70,6 +74,7 @@ new service or non-CAS coordination.
 | Evidence | Pattern relied on | Trace |
 | --- | --- | --- |
 | `appvia/ipam: pool.go` `readPoolDocuments`, `publicPool`, `publishPool` | Pool usability is currently the matching incarnation across two documents; public state is assembled from them. Preserve that assembly but take ranges from authoritative allocation state. | FR-11, FR-22, AC-14, AC-27, AC-28 |
+| `appvia/ipam: pool.go` `allocationStateMode` | New children currently inherit legacy versus v3 state from an existing allocation key. Replace this local guess after cutover with the registry v2 store marker, while retaining legacy pre-migration behavior. | FR-23..FR-25, AC-27..AC-30, AC-43..AC-45 |
 | `appvia/ipam: allocation.go` `allocateAttempt` | The successful allocation-state `PutIfMatch` is already the linearisation point. Put ranges in this same document so an allocator and remover cannot both win from stale state. | FR-30, AC-39, AC-40, NFR-8 |
 | `appvia/ipam: root_registry.go`, `root_reservation.go` | One CAS registry already serialises same-store/same-family roots. Extend the transition record rather than add a second coordination primitive. | FR-8, FR-31, AC-8, AC-41 |
 | `appvia/ipam: canonical.go`, `validate.go` | Reuse masking, mapped-IPv4 normalisation, family checks, disjointness and allocation-containment checks. | FR-5..FR-9, AC-3..AC-7, AC-11, AC-38, AC-51 |
@@ -86,11 +91,11 @@ new service or non-CAS coordination.
 | --- | --- | --- | --- |
 | Range model/validation | appvia/ipam | Named range union, deterministic names, canonicalisation, name and complete-set validation. | AC-3..AC-7, AC-21..AC-23, AC-33..AC-38, AC-46..AC-51 |
 | v3 pool/v4 state codecs | appvia/ipam | Strict schema selection; v3 pool metadata blocks old clients; v4 state atomically contains ranges, use and cooldown. | AC-14, AC-27, AC-28, AC-43..AC-45 |
-| Range migration | appvia/ipam | Explicit, per-pool, idempotent bridge from flat ranges to named state, including resumable child migration. | AC-27..AC-31, AC-34, NFR-6, NFR-7 |
+| Range migration | appvia/ipam | Explicit, per-pool, idempotent bridge from flat ranges to named state, including resumable child migration from frozen marker evidence and a store-level registry cutover. | AC-27..AC-31, AC-34, NFR-6, NFR-7 |
 | Range update protocol | appvia/ipam | Child refusal, use validation, same-state CAS and unknown-outcome reread. | AC-1, AC-2, AC-10..AC-15, AC-20..AC-26, AC-35, AC-38..AC-40 |
-| Root registry v2 | appvia/ipam | Reserve the union of old/proposed root ranges in an `updating` record; complete or roll back that exact record. | AC-8, AC-41, AC-42, NFR-8 |
-| CLI ranges and migration | appvia/ipam | Replace complete desired named set and run explicit range migration with machine-readable report. | AC-1..AC-3, AC-10, AC-15, AC-18..AC-21, AC-27..AC-30, AC-35 |
-| Provider range resource/state | appvia/terraform-provider-ipam | Name-keyed map input, legacy computed `cidrs`, state upgrader and in-place range update. | AC-16, AC-17, AC-19, AC-23, AC-25, AC-31, AC-32, AC-36, AC-37, AC-44 |
+| Root registry v2 | appvia/ipam | Reserve the union of old/proposed root ranges in an `updating` record; complete, roll back or fence/recover that exact record; identify store migration format. | AC-8, AC-41, AC-42, NFR-8 |
+| CLI ranges and migration | appvia/ipam | Resolve explicit add/remove/rename mutators, or opt-in whole-set replacement, to one desired set and run explicit range migration with machine-readable report. | AC-1..AC-3, AC-10, AC-15, AC-18..AC-21, AC-27..AC-30, AC-35 |
+| Provider range resource/state | appvia/terraform-provider-ipam | One name-keyed `ranges` input, deprecated computed legacy state, semantic prefix-length equality, state upgrader and in-place range update. | AC-16, AC-17, AC-19, AC-23, AC-25, AC-31, AC-32, AC-36, AC-37, AC-44 |
 | Cross-surface diagnostics | both | Map every required category to the same library reason and provider diagnostic hint. | AC-18, AC-19, AC-24..AC-26, AC-43..AC-46, NFR-2, NFR-5 |
 
 ## Contracts
@@ -104,7 +109,8 @@ new service or non-CAS coordination.
 
 See [data-model.md](data-model.md). The named range set is authoritative in
 allocation-state v4; the v3 pool document deliberately contains no duplicate
-range list. The public `Pool` value is assembled from both documents.
+authoritative range list. `migration_cidrs` is frozen resume evidence, not a
+second authoritative list. The public `Pool` value is assembled from v4 and v3.
 
 ## Decisions
 
@@ -149,7 +155,10 @@ range list. The public `Pool` value is assembled from both documents.
 7. After state commit, CAS the registry record to `active` with the new set.
    Failure of this housekeeping step cannot expose stale pool ranges: the
    authoritative state is already committed and the registry still reserves a
-   conservative union. A retry finishes the same operation (AC-15, AC-52).
+   conservative union. A later same-root update, root overlap check or doctor
+   fences the state with a fresh revision before either finishing a proved
+   destination commit or restoring the exact source. The stale operation's CAS
+   cannot win after the fence (AC-15, AC-52).
 
 ## Rollout
 
@@ -158,18 +167,26 @@ range list. The public `Pool` value is assembled from both documents.
    and writes only the existing form (FR-23, FR-25; AC-30, AC-43..AC-45).
 2. Upgrade every library, CLI and provider process that can share a store.
    Quiesce writers, then run `ipam migrate ranges --confirm-all-clients-upgraded`.
-   The operator examines migrated/unchanged/conflicted/unresolved IDs and reruns
-   after resolving conflicts (FR-22..FR-24; AC-27..AC-29, NFR-6).
-3. Migration writes the v3 pool marker first so old clients fail closed, then
-   creates/CAS-writes authoritative v4 state and removes any legacy reservation
-   object. Repeats finish interrupted transitions or report unchanged; no read
-   writes conversion (ADR-0004; FR-23, AC-29, AC-30, AC-45).
+   This selects registry v2 with `range_migration: in_progress`, which is the
+   store-level cutover fact. The operator examines migrated/unchanged/conflicted/
+   unresolved IDs and reruns after resolving conflicts (FR-22..FR-24;
+   AC-27..AC-29, NFR-6).
+3. Migration writes each v3 pool marker with frozen non-authoritative
+   `migration_cidrs` first so old clients fail closed, then creates/CAS-writes
+   authoritative v4 state and removes any legacy reservation object. A marker
+   paired with pre-v4 state is unresolved and fail-closed; a rerun resumes from
+   the frozen source. After all pools are complete, registry v2 becomes
+   `range_migration: complete`, after which all new roots and children are
+   created as v3/v4. Repeats finish interrupted transitions or report unchanged;
+   no read writes conversion (ADR-0004; FR-23, AC-29, AC-30, AC-45).
 4. Resume workloads on the matching release. Provider state upgrades derive the
    same names through the library helper and plan zero replacements (FR-26,
    FR-27; AC-31, AC-32, AC-37, NFR-7).
-5. Rollback is a coordinated, quiesced restore of verified pre-migration object
-   versions. Never run an old client against v3/v4 objects and never manually
-   strip schema markers (FR-24, FR-25; AC-43..AC-45).
+5. Migration is one-way; rollback to old clients is unsupported. Recover every
+   interruption forward with rerun/fencing and retain normal object-store backup
+   only for disaster recovery, not as an approved downgrade procedure. Never run
+   an old client against registry v2 or v3/v4 objects and never manually strip
+   schema markers (FR-24, FR-25; AC-43..AC-45).
 
 ## Validation and AC-to-test map
 
@@ -180,12 +197,12 @@ The following names are design-time proposals, not executed claims.
 | AC-1..AC-9, AC-48, AC-49 | `TestUpdatePoolRangesValidationMatrix`: IPv4/IPv6 additions, mapped/canonical input, address-family and overlap/finality, adjacent ranges, idempotent equivalent order/spelling. |
 | AC-10..AC-14, AC-20..AC-22, AC-38, AC-50, AC-51 | `TestUpdatePoolRangesInUseAndAtomicity`: unused remove, add/remove mixture, contained use, safe widen, unused CIDR change, alternative-range rejection and complete-state CAS. |
 | AC-15, AC-49, AC-52, NFR-1, NFR-4 | 100 fault-seeded `TestUpdatePoolRangesFailureAtomicity` trials. Definite pre-commit failures assert the exact previous state; unknown-landed/unknown-dropped and compensation outcomes are reread and assert either exact complete old or exact complete committed state. |
-| AC-16, AC-17, AC-23, AC-25, AC-36, AC-37, NFR-3, NFR-7 | Provider acceptance tests and 100 state plans/updates assert no replacement and preserve allocation IDs for add/remove/change/rename; child and in-use changes fail at plan/apply. |
+| AC-16, AC-17, AC-23, AC-25, AC-36, AC-37, NFR-3, NFR-7 | Provider acceptance tests and 100 state plans/updates assert no replacement and preserve allocation IDs for add/remove/change/rename; child and in-use changes fail at plan/apply. Include the legacy child `prefix_length = 24` rewrite against an equal stored explicit CIDR and a multi-range child create rejected before any carve-out. |
 | AC-18, AC-19, AC-24, AC-26, AC-33, AC-46, NFR-2, NFR-5 | `TestRangeFailureCategories` and provider diagnostic tests submit each equivalent case through library/CLI/provider and assert the one stable reason among the seven classes. |
-| AC-27..AC-30, AC-34, NFR-6 | `TestMigrateRangesPreservesState`: 100 root/child migration and repeat trials, including interrupted pool-marker/state-key transitions; IDs, carve-outs and CIDRs remain equal and second run has zero writes. |
+| AC-27..AC-30, AC-34, NFR-6 | `TestMigrateRangesPreservesState`: 100 root/child migration and repeat trials, including death between v3 marker and v4 state. Frozen source recovery, fail-closed marker/pre-v4 reads and exact resume are asserted; IDs, carve-outs and CIDRs remain equal and second run has zero writes. |
 | AC-31, AC-32, AC-37, NFR-7 | Provider `StateUpgraders` fixtures for flat root and child state; computed flat CIDRs equal named CIDRs and 100 plans contain zero replacements. |
 | AC-35, AC-36 | `TestRenameRangePreservesUse`: matching CIDR under a different name succeeds in library/CLI/provider and no pool/allocation identity changes. |
-| AC-39, AC-40, AC-41, AC-42, NFR-8 | Barrier `TestRangeUpdateAllocationRace`, `TestRangeUpdateChildRace`, `TestRangeUpdateRootOverlapRace` and `TestSamePoolRangeUpdateRace` across 100 trials each with `withoutPoolLocks`. |
+| AC-39, AC-40, AC-41, AC-42, NFR-8 | Barrier `TestRangeUpdateAllocationRace`, `TestRangeUpdateChildRace`, `TestRangeUpdateRootOverlapRace`, `TestSamePoolRangeUpdateRace` and `TestRangeUpdateFencesAbandonedTransaction` across 100 trials each with `withoutPoolLocks`; fault cases cover death before state commit, after commit and during registry activation. |
 | AC-43..AC-45 | Codec regression tests prove old decoders reject v3/v4; migrated operations perform zero writes that omit names. |
 | AC-47 | Empty-set table case fails `range_request` and leaves storage bytes unchanged. |
 
@@ -196,7 +213,7 @@ race tests, storage contracts and the existing provider-to-library E2E script.
 
 | Risk | Likelihood | Impact | Mitigation |
 | --- | --- | --- | --- |
-| Two-object migration is interrupted | Medium | Medium: old/new schema transition remains incomplete | v3 pool marker fails old clients; per-pool resumability and explicit report; stop-writer runbook and verified-version rollback. |
-| Root registry and state update stop between CAS writes | Low with recovery | High: conservative reservation or committed state must be reconciled | Operation-stamped v2 `updating` record; reread/rollback/finish protocol and fault-store tests. |
+| Two-object migration is interrupted | Medium | Medium: old/new schema transition remains incomplete | v3 pool marker fails old clients and retains frozen resume source; rerun and explicit report provide forward recovery. |
+| Root registry and state update stop between CAS writes | Low with recovery | High: conservative reservation or committed state must be reconciled | Operation-stamped v2 `updating` record; CAS state fencing, reread/rollback/finish protocol and fault-store tests. |
 | Older or uncoordinated provider writes migrated pool | Low after controlled rollout; high otherwise | High: could attempt unnamed write | Schema v3/v4 rejection plus quiesced coordinated library/CLI/provider deployment. |
 | Provider state upgrade misinterprets a rename | Medium | Medium: unwanted replacement or configuration drift | Name-keyed map, framework state upgrader, canonical-CIDR rename diff and plan acceptance tests. |

@@ -36,7 +36,12 @@ func DefaultRangeName(cidr netip.Prefix) (string, error)
 `RangeRequest` exactly one field is valid. `PoolSpec` gains named ranges for new
 creators while retaining legacy `CIDRs` as a bridge-only input that can be
 converted to deterministic default names. A root create/update never accepts a
-prefix request; child creation may (FR-3).
+prefix request; child creation may (FR-3). Child creation accepts exactly one
+named entry; a multi-entry request returns `unsupported_child_range_update`
+before allocating a parent carve-out, creating state or creating a pool
+document. A create re-run treats a configured prefix-length request as equal to
+the stored resolved explicit CIDR when their prefix lengths match, following
+the existing `poolMatchesSpec`/`matchesRequest` convention.
 
 `UpdatePoolRanges` always replaces the complete resulting set. It returns the
 canonical public pool on success and makes no write for an equivalent set.
@@ -55,13 +60,16 @@ provider (FR-5, FR-18; AC-15, AC-19).
 | Destination excludes existing allocation/carve-out address | `ErrConflict`, reason `range_in_use` |
 | Existing pool is a child | `ErrConflict`, reason `unsupported_child_range_update` |
 | Pool is not explicitly migrated | `ErrConflict`, reason `range_migration_required` |
+| Pool marker is v3 but v4 state is not complete | `ErrConflict`, reason `range_migration_unresolved`; no public/empty range set is returned |
 | On-disk schema is unknown | Existing `ErrUnsupportedSchema` |
 
-The stable reason set is: `invalid_range_name`, `invalid_range_request`,
+The stable range-update reason set is: `invalid_range_name`, `invalid_range_request`,
 `address_family_mismatch`, `overlap`, `range_in_use`,
 `unsupported_child_range_update`, and `unsupported_schema` (represented by the
-existing sentinel rather than a duplicated reason). CLI text and provider hints
-preserve each category (AC-18, NFR-5).
+existing sentinel rather than a duplicated reason).
+`range_migration_unresolved` is an additional migration-state read outcome, not
+a range-update validation category. CLI text and provider hints preserve each
+category (AC-18, NFR-5).
 
 ## Canonicalisation and validation order
 
@@ -110,6 +118,25 @@ point. The root registry v2 transaction orders it as follows:
    state commit, return the committed pool; recovery/retry completes the
    conservative registry state.
 
+An operation never needs a lease or clock to take over an abandoned record.
+When any later range update for that root, root create/overlap check or `doctor`
+encounters `updating`, recovery first fences the state:
+
+1. Read the v4 state and remember its opaque version, ranges and
+   `range_revision`.
+2. CAS that exact state back to itself with a fresh recovery revision. This is
+   the fencing write and changes no range, allocation or carve-out value.
+3. If the pre-fence state already has the stale `update_id` and destination,
+   complete its registry entry to `active` destination. Otherwise, the fresh
+   fence makes the stale operation's prior-version state CAS lose; recover the
+   exact stale registry record to `active` source. On contention, restart by
+   exact reread; on unknown outcome, prove the fresh fence revision before
+   proceeding.
+
+Every registry recovery CAS includes the observed stale `update_id`. The stale
+operation can neither commit state after a successful fence nor activate a
+different update. No completed run can be aged out.
+
 The registry reserves source union destination for the full transition. This
 prevents a removed range being handed to another root before the pool CAS is
 decided (FR-8, FR-31; AC-41, AC-52).
@@ -135,12 +162,23 @@ AC-42, NFR-8).
 `MigrateRanges` lists pools and reports sorted `migrated`, `unchanged`,
 `conflicted` and `unresolved` IDs. For each pool:
 
-1. Read usable legacy/v3/v4 state without changing it.
-2. Derive every default range name solely from canonical CIDR.
-3. CAS-create v3 pool marker. This is the old-client cut-off.
-4. Create or update equivalent v4 state and remove the old state key only after
-   the new exact value is verified. Resume only the matching incarnation.
-5. A repeat verifies equivalence and writes zero objects.
+1. CAS the root registry from v1 to v2 at `range_migration: in_progress`.
+   This is the store-level cutover marker. New creates fail closed while the
+   marker is in progress; legacy operations from upgraded clients remain able
+   to read the existing stores only through the bridge.
+2. Read usable legacy/v3/v4 state without changing it and derive every default
+   range name solely from canonical CIDR.
+3. CAS-create a v3 pool marker carrying frozen `migration_cidrs`. This is the
+   per-pool old-client cut-off. The frozen list is retained as non-authoritative
+   recovery evidence, not as a public range source.
+4. Create or update equivalent v4 state, verifying its ranges, IDs and
+   incarnation against the frozen source and surviving legacy/parent state, and
+   remove the old state key only after the exact new value is verified. Resume
+   only the matching incarnation. A marker paired with pre-v4 state is
+   `range_migration_unresolved` to readers and can be completed only by rerun.
+5. After every existing root and child is v3/v4, CAS the registry to
+   `range_migration: complete`. New roots and children are then created directly
+   as v3/v4. A repeat verifies equivalence and writes zero objects.
 
 Any pre-migration `GetPool`, `ListPools` or allocation read/write presents
 synthetic names without persistence. A migrated pool is wholly v3/v4; an old
@@ -149,10 +187,19 @@ write (FR-23..FR-25; AC-27..AC-30, AC-43..AC-45).
 
 ## CLI
 
-- `ipam pool update <id> --range NAME=CIDR...`: complete desired set; at least
-  one `--range`. Policy/metadata flags may not partially coexist with a range
-  failure unless their implementation sequences are explicitly idempotent;
-  range validation and update run first.
+- `ipam pool update <id>` accepts explicit repeatable mutators:
+  `--add-range NAME=CIDR`, `--remove-range NAME` and
+  `--rename-range OLD=NEW`. The command reads the current set, resolves the
+  mutators to one complete destination and calls `UpdatePoolRanges` once.
+  Conflicting operations, duplicate resulting names and unknown removal names
+  are usage errors.
+- Whole-set replacement is opt-in: `--replace-ranges` is required together
+  with repeatable `--range NAME=CIDR`; omitted names are removals only after
+  that explicit intent. `--replace-ranges` cannot coexist with individual
+  mutators.
+- Range flags and policy/metadata flags are mutually exclusive. Combining them
+  is a Cobra usage error (exit 2), so a failed range validation cannot leave a
+  policy or metadata update partially applied.
 - `ipam pool get/list` JSON gains `ranges` (name-keyed); table gains a `RANGES`
   column. `cidrs` remains computed JSON output for consumers.
 - `ipam migrate ranges --confirm-all-clients-upgraded`: explicit idempotent
