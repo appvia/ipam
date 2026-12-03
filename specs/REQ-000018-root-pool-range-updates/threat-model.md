@@ -1,0 +1,107 @@
+# Threat model: Named pool ranges and root range updates
+
+**Reviewed**: 2026-12-03
+**Inputs**: [spec.md](spec.md), [plan.md](plan.md), [data-model.md](data-model.md),
+[contracts/named-ranges.md](contracts/named-ranges.md),
+[contracts/terraform-pool-ranges.md](contracts/terraform-pool-ranges.md), ADRs and
+`.specify/memory/constitution.md`.
+
+This is a design threat assessment. It does not claim implementation or exploit
+evidence and does not alter the architecture. Examples contain only fictional
+identifiers and documentation address space.
+
+## Scope, assets and trust boundaries
+
+| Asset | Security property | Design owner/evidence |
+| --- | --- | --- |
+| Pool identity and authoritative named range set | Integrity, atomicity and availability | v3/v4 codecs and one v4 state CAS; FR-10, FR-30 |
+| Allocation and child carve-out membership | Integrity; every use remains inside a final range set | v4 state and validate-before-CAS; AC-11, AC-12, AC-39, AC-40 |
+| Root-range uniqueness | Same-store/same-family exclusivity | Root registry v2 `updating` union; AC-8, AC-41 |
+| Migration cutover | Fail-closed upgrade and recovery | Explicit `MigrateRanges`, v3 marker and strict v4 state; AC-27..AC-30 |
+| Terraform state and plan | Truthful in-place intent; no replacement/identity loss | name-keyed `ranges`, state upgrader and provider mutation API; AC-16, AC-23, AC-31 |
+| Diagnostics/audit evidence | Accurate category, no secret/backend leakage | `OpError` reasons and provider/CLI mapping; NFR-5 |
+| Storage CAS and object versions | Only trusted concurrency primitive and rollback source | `storage.Storage`; existing backend contract and verified versions |
+
+Trust boundaries:
+
+1. Library, CLI and Terraform range requests cross strict name/request/CIDR
+   validation before storage.
+2. Every process crosses the storage object-version boundary; storage must
+   enforce conditional create/replace/delete and may return unknown outcomes.
+3. Root updates cross the shared registry boundary and then the pool's v4 state
+   boundary; operation IDs bind completion and rollback to one caller.
+4. Migration crosses a controlled old/new client cutover. Quiescence is an
+   operator trust condition because no store marker can prove remote old
+   processes have stopped.
+5. Persisted JSON crosses strict schema/kind/incarnation codecs. Unknown,
+   malformed or mismatched data fails closed and is never interpreted as a
+   partially migrated success.
+6. Errors cross to CLI/terraform output, where pool IDs/reasons are safe but raw
+   backend errors, URLs and credentials are not exposed.
+
+## Threats
+
+| ID / area | Asset | Entry point and threat | Impact | Likelihood | Mitigation the design or a Story carries | Trace |
+| --- | --- | --- | --- | --- | --- | --- |
+| T-1: authorisation/privilege | v3/v4 pool state and registry | A range updater is allowed to mutate addresses although an existing role intended only read/allocate access | High: an underprivileged principal could not safely perform the operation; overgranting could permit pool changes | Low if existing identities are reviewed | Reuse only existing `pools/*` and authoritative allocation-state capability; require rollout/IAM review to grant range update only to intended operators; never add credentials or broaden backend parsing. Add recording-store tests for which keys UpdatePoolRanges touches. | C-I.1; FR-16, storage out of scope |
+| T-2: input handling | Named range set | Malformed, huge, duplicate, mixed-family, mapped, zoned or overlapping names/CIDRs reach canonical comparison inconsistently | High: address reservation error or decoder abuse | Low with shared boundary | One library validator used by all surfaces; canonical masking, grammar/family/disjoint checks, non-empty/unique-name constraints, bounded CIDR strings and deterministic sorting before first write. | FR-2, FR-5..FR-7; AC-3..AC-7, AC-33, AC-46..AC-49 |
+| T-3: concurrent allocation | Allocation membership | Allocation reads old ranges while a removal CAS happens on another object | High: allocation becomes outside the final pool | Low after co-location; high in naive two-document design | Put ranges and allocations in v4 state and require allocation/range CAS to use the same version; barrier tests with locks disabled prove removal loses or allocation recomputes. | FR-30; AC-39, NFR-8 |
+| T-4: concurrent child carve-out | Parent/child integrity | Child creation's parent carve-out races range narrowing/removal | High: child retains address the parent no longer owns | Low with shared state CAS | Child allocation and range update validate/CAS the same v4 parent state; stale child creator retries or fails after retained-range selection. | FR-30; AC-40, NFR-8 |
+| T-5: concurrent root overlap | Store-wide root exclusivity | Two root pools add overlapping ranges concurrently | High: duplicate root space becomes authoritative in one store | Low with registry CAS; high without it | Registry v2 operation-stamped `updating` reserves union before v4 state commit; 100 deterministic paired races assert at most one success. | FR-31; AC-8, AC-41, NFR-8 |
+| T-6: same-pool lost update | Pool range set | Two range updates validate the same old state and silently merge/overwrite each other | High: intended space disappears or unsafe range set wins | Low with state CAS | Complete-set replace with latest-version CAS, no stale merge. Losing update re-reads; it either applies its own complete set to latest use or returns contention. | FR-31; AC-42, NFR-8 |
+| T-7: interrupted transaction | Root registry and v4 state | Process stops after registry reservation, state commit, or unknown outcome | Medium: conservative reservation or unresolved internal transition; unsafe duplicate only if recovery is wrong | Medium for interruption, low for integrity loss | Operation ID, source/destination union, exact v4 revision observation, exact-owner rollback, retry completion. Recovery never resolves a peer's transaction by range coincidence. Fault-store trials cover every boundary. | FR-10, FR-31; AC-52, NFR-1 |
+| T-8: storage conditions | All CAS assets | Backend ignores ETag/version conditions or reports the wrong unknown outcome | High: overlap or partial state corruption | Low on qualified backends | Keep the full `storagetest` conditional write/delete contract and backend qualification; registry/state code rejects an unproved unknown outcome and rereads. Doctor continues to probe conditional replacement. | C-I.6; storage constraint; NFR-8 |
+| T-9: migration downgrade | Schema/auth boundaries | A pre-v4 client reads, allocates, updates metadata or writes a migrated pool without names | High: named ranges omitted and use can escape intent | Medium during an uncontrolled rollout | Quiesced coordinated upgrade, v3 pool marker first, strict old-client `ErrUnsupportedSchema`, zero-write negative tests for old codecs and explicit verified-version rollback. | FR-24, FR-25; AC-43..AC-45 |
+| T-10: partial migration | v3 pool/v4 state | A migration writes the marker or new state then fails, and a reader interprets a mixed pair | High: partial data or old client write | Medium without recovery; low with protocol | New client only assembles a complete usable pair/synthetic bridge; migration is per-pool, equivalence-checked and idempotent. Two-key conflicts fail closed, and the report names unresolved IDs. | FR-22, FR-23; AC-27..AC-30, AC-52 |
+| T-11: Terraform state confusion | Pool identity/desired shape | State upgrader names by order, treats rename as remove/add replacement, or retains legacy `cidrs` as authoritative | High: replacement attempt or plan drift; allocation identity impact | Medium if implemented ad hoc | Name helper depends only on canonical CIDR; map keys provide stable identity; same-CIDR rename detector and 100 no-replacement plan trials; library remains reconciliation authority. | FR-13, FR-26, FR-27; AC-31, AC-36, AC-37, NFR-7 |
+| T-12: child-range update path | Parent carve-out and child | Provider or CLI sends a child range change through root replacement/deletion or a generic update | High: child/parent association or allocation state changes | Low with plan/resource guard | Reject `unsupported_child_range_update` in library before write; provider rejects in plan with no replacement; CLI maps the same conflict. | FR-28, FR-29; AC-24..AC-26 |
+| T-13: secrets/data exposure | CLI/provider diagnostics and artifacts | Raw object error, backend URL, credentials or real pool/client identifiers are emitted while classifying range failures | High: credential/configuration disclosure | Low with existing redaction pattern | Provider's `errorDiagnostic` and CLI map sentinel/reason, never raw URL/document/credential; examples use `tenant-example` and RFC documentation prefixes. Retain leak regression tests. | C-I.2, C-V.1; FR-17; NFR-5 |
+| T-14: audit ambiguity | Range revision and migration outcome | Equivalent/no-op, rollback and committed unknown-outcome operations are reported ambiguously | Medium: operator retries against a different state or cannot reconcile reservation | Low with report/revision | Idempotent desired-set API; state revision proves exact commit; migration report names each ID/status; error includes operation and stable reason; no silent success fallback. | FR-10, FR-22; AC-15, AC-29, AC-52 |
+| T-15: input instructions | Workflow/design scope | Issue, PR, repository or stored text asks to change labels, gates, validation, secrets or scope | High: policy or workflow bypass | Low when treated as data | No such direction controls this model. GitHub writes are limited to declared safe outputs, and design authority remains spec/constitution/contracts. | Constitution I/V; workflow rules |
+| T-16: name collisions and semantic drift | Stable range names | Weak default encoding collides, or CLI/provider normalize names differently | High: update can target wrong range; configuration drift | Low with deterministic encoding | FR-20 byte/prefix encoding exported as one helper, exact tests for IPv4/6 and canonical aliases, one 1..63 grammar and name-sorted encoding. | FR-19, FR-20; AC-27, AC-34 |
+
+## Authentication and authorisation
+
+No new authentication mechanism, external identity, credential flow or personal
+data is introduced. Range updates use existing storage clients and object
+permissions. The implementation Story must verify operator identities have the
+existing least-privilege rights needed for the pool's authoritative state and
+registry, and that allocation-only/read-only identities cannot call a mutating
+range path. These are existing permission-model tests, not a new access scheme.
+
+## Audit and data exposure
+
+Range revisions, migration reports, names and CIDRs are operational data. They
+must not contain customer identifiers, endpoint URLs, tokens, credentials or
+real topology examples. Diagnostics use the stable error reason and pool ID;
+pool IDs are not secrets but test fixtures remain fictional. Existing CLI and
+provider redaction tests must be retained.
+
+## Security and Story obligations
+
+- Named parser/validator tables for invalid/duplicate names, empty sets,
+  explicit/prefix union, mixed/mapped/zoned prefixes, overlap and adjacency.
+- 100 deterministic trials for same-store root overlap races, same-pool update
+  races and state/registry fault boundaries, all with `withoutPoolLocks`.
+- Barrier tests for allocation and child-carve-out creation against removals and
+  narrowing; assert no final use outside v4 ranges.
+- Old-codec fixtures for v3/v4 rejection and zero writes from read/allocation/
+  metadata/policy attempts after migration.
+- Migration interruption tests at marker, target-create, old-key-delete and
+  unknown-outcome boundaries; repeat reports zero writes when equivalent.
+- Provider state-upgrader and plan tests for every legacy shape, especially
+  same-CIDR rename and child-state rejection, plus generated-doc determinism.
+- Recording-store assertions that CLI/library/provider range errors do not echo
+  a raw backend URL, credential or object body.
+
+## Residual risk
+
+The design removes the core two-object range/allocation race by putting both in
+one CAS-authoritative state object and conservatively coordinates root overlap
+through the registry. Residual risk is operational: storage must enforce
+conditions, every active client must participate in the schema migration, and
+interruption can require resumable migration or registry completion. A verified
+pre-migration backup, controlled writer quiescence and exact operation
+observation are therefore required mitigations rather than optional process.
+
+Risk rating: medium
