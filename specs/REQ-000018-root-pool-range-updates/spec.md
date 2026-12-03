@@ -132,7 +132,7 @@ As an IPAM maintainer, I request a named-range update for an existing child pool
 
 ## Non-functional requirements *(mandatory)*
 
-- **NFR-1**: Across 100 deterministic update-failure trials, 100% preserve the previous named range set and all existing allocation identities and assigned ranges.
+- **NFR-1**: Across 100 deterministic update trials with a definite failure before the range-state commit, 100% preserve the previous named range set and all existing allocation identities and assigned ranges; unknown-outcome trials resolve by exact reread to either the complete committed state or the complete previous state.
 - **NFR-2**: Across 100 deterministic equivalent updates, the library, CLI and Terraform provider produce the same accepted or rejected outcome in 100% of cases.
 - **NFR-3**: Across 100 deterministic additions, removals, safe CIDR changes and renames, root-pool Terraform updates produce 0 replacements and 0 changes to existing allocation identities.
 - **NFR-4**: Validation covers 100% of proposed ranges before 1 successful root range update is visible; an update exposes 0 partially applied named range sets.
