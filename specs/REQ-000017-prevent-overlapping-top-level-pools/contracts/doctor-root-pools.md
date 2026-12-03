@@ -10,19 +10,28 @@ codecs in the CLI:
 
 ```go
 type RootPoolDiagnostic struct {
-    Check   string
-    PoolIDs []string
-    Detail  string
+    Check    string
+    PoolIDs  []string
+    Severity RootPoolDiagnosticSeverity
+    Detail   string
 }
+
+type RootPoolDiagnosticSeverity string
+
+const (
+    RootPoolDiagnosticSeverityFail RootPoolDiagnosticSeverity = "fail"
+    RootPoolDiagnosticSeverityWarn RootPoolDiagnosticSeverity = "warn"
+)
 
 func (c *Client) DiagnoseRootPools(ctx context.Context) ([]RootPoolDiagnostic, error)
 ```
 
 `Check` is `root-overlap` or `root-registry`; `PoolIDs` are sorted known valid
-pool IDs, and `Detail` is static, operator-safe wording. The method performs no
-create, put or delete. Storage/decoding failures return no partial-success claim;
-doctor renders an explicit `root-registry` FAIL with an error class, not raw
-registry bytes (FR-7, C-I.2, C-V.1; AC-9, AC-10).
+pool IDs, `Severity` explicitly selects FAIL or WARN without inferring it from
+`Detail`, and `Detail` is static, operator-safe wording. The method performs no
+create, put or delete. Storage/decoding failures return no partial-success
+claim; doctor renders an explicit `root-registry` FAIL with an error class, not
+raw registry bytes (FR-7, C-I.2, C-V.1; AC-9, AC-10).
 
 ## Checks and severity
 

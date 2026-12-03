@@ -28,6 +28,11 @@ Checks:
   backend                 pools/ can be listed and a pool document read.
   data-protection         versioning or soft delete is enabled (unknown: WARN).
   hierarchical-namespace  Azure accounts with a hierarchical namespace FAIL.
+  root-overlap            usable same-family root pools with intersecting CIDRs FAIL
+                          with both affected pool IDs. Read-only.
+  root-registry           usable roots are compared with the overlap registry.
+                          Missing or invalid state FAIL; pending or deleting
+                          transitions WARN because they may still be in progress.
   write-probe             per pool: re-writes the authoritative allocation-state
                           document (allocations/<pool>.json after migration;
                           reservations/<pool>.json before it) with its
@@ -273,6 +278,7 @@ func diagnose(ctx context.Context, store storage.Storage, fileBackend bool, expe
 	}
 
 	client := ipam.New(store)
+	report.add(checkRootPools(ctx, client)...)
 
 	for _, id := range pools {
 		report.add(checkFragmentation(ctx, client, id))
@@ -336,6 +342,52 @@ func checkBackend(ctx context.Context, store storage.Storage) ([]string, checkRe
 	result.Detail = fmt.Sprintf("pools/ is listable and readable (%d pool(s))", len(pools))
 
 	return pools, result
+}
+
+func checkRootPools(ctx context.Context, client *ipam.Client) []checkResult {
+	diagnostics, err := client.DiagnoseRootPools(ctx)
+	if err != nil {
+		class := "read error"
+
+		switch {
+		case errors.Is(err, ipam.ErrUnsupportedSchema):
+			class = "unsupported schema"
+		case errors.Is(err, ipam.ErrInvalidArgument), errors.Is(err, ipam.ErrInvalidCIDR):
+			class = "invalid stored state"
+		}
+
+		return []checkResult{{
+			Check:  "root-registry",
+			Status: statusFail,
+			Detail: "root pool diagnosis unavailable: " + class,
+		}}
+	}
+
+	if len(diagnostics) == 0 {
+		return []checkResult{{
+			Check:  "root-registry",
+			Status: statusPass,
+			Detail: "usable root pools and root registry are consistent",
+		}}
+	}
+
+	results := make([]checkResult, 0, len(diagnostics))
+
+	for _, diagnostic := range diagnostics {
+		status := statusFail
+		if diagnostic.Severity == ipam.RootPoolDiagnosticSeverityWarn {
+			status = statusWarn
+		}
+
+		results = append(results, checkResult{
+			Check:  diagnostic.Check,
+			Pool:   strings.Join(diagnostic.PoolIDs, ","),
+			Status: status,
+			Detail: diagnostic.Detail,
+		})
+	}
+
+	return results
 }
 
 func validDoctorPoolID(id string) bool {
