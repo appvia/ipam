@@ -52,6 +52,18 @@ jobs:
       - name: Script tests
         run: make test-scripts
 
+  lint-docs:
+    name: lint-docs
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+        with:
+          cache: false
+          install_args: node npm:markdownlint-cli2
+      - name: Markdown lint
+        run: make lint-docs
+
   integration:
     name: integration (emulators)
     runs-on: ubuntu-latest

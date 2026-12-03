@@ -1,0 +1,20 @@
+// Copyright 2026 Appvia Ltd.
+// SPDX-License-Identifier: Apache-2.0
+{
+  "config": {
+    // Tables and spec prose use long lines; wrapping them hurts diffs more than it helps.
+    "MD013": false,
+    // Go examples are indented with tabs, as gofmt writes them.
+    "MD010": { "code_blocks": false },
+    // Error-prefix code spans such as `ipam: ` end in a meaningful space.
+    "MD038": false,
+    // CHANGELOG repeats Added/Changed/Fixed under each release.
+    "MD024": { "siblings_only": true },
+    // Compact and aligned table pipes are both fine.
+    "MD060": false,
+    // README keeps consecutive warnings as separate blockquotes.
+    "MD028": false
+  },
+  // Files synced from the agentic-delivery control plane are linted at their source.
+  "ignores": [".github/skills/**", ".specify/**"]
+}
