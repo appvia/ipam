@@ -156,16 +156,22 @@ always a failure (FR-9, FR-15; AC-11, AC-12, AC-51).
 2. Reads return either the complete named range set from v4 state or a complete
    synthesized legacy view; they never persist a missing name conversion.
 3. A state CAS that wins changes ranges and allocation writes in one version.
-   A same-pool range/allocate/carve-out loser re-reads and retries or returns
-   conflict according to existing attempt limits.
+   Allocation and child-carve-out losers may reread and retry. A range update
+   has at most one state CAS attempt per registry `update_id`; a precondition
+   loss ends that transaction and can be retried only after exact registry
+   rollback and creation of a fresh transaction with a new `update_id`.
 4. A migration rerun performs no write when the v3/v4 pair is already equivalent.
 5. A root registry `updating` transaction is recoverable without a clock. The
    recovering caller rereads v4 state, then CASes the current state to a fresh
    fence revision without changing ranges. If the stale state CAS had already
-   committed, the recovery completes the destination; otherwise the fencing CAS
-   makes every stale `PutIfMatch` lose and the registry transition returns to
-   source. Recovery runs when a next update of that root, a root create or
-   overlap check, or `ipam doctor` encounters the record.
+   committed, recovery completes the destination; otherwise the fencing CAS
+   makes its sole state attempt lose and the registry transition returns to
+   source. On that loss the stale updater ends its transaction: it restores its
+   own registry record only if that exact `update_id` remains, otherwise it
+   accepts recovery's rollback. It never retries the state CAS under the old
+   `update_id`; a later retry starts a fresh registry transaction. Recovery runs
+   when a next update of that root, a root create or overlap check, or
+   `ipam doctor` encounters the record.
 6. Before registry v2 exists, new roots and children use legacy pool/state
    formats. A v2 registry with `range_migration: in_progress` rejects new
    creates. After it becomes `complete`, new roots and children are created

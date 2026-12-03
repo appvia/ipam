@@ -56,8 +56,14 @@ update, root create/overlap check or `ipam doctor` fences the current v4 state b
 CASing a fresh revision over otherwise identical state. If the old state CAS
 had committed, recovery activates its destination; otherwise the fence makes
 that stale CAS fail and recovery restores the source. The operation can resume
-from exact rereads and version contention; ownership and expiry rules are not
-needed.
+from exact rereads. Each `updating` record permits exactly one state CAS
+attempt. A precondition loss ends that transaction: it rolls back its exact
+record if still present, or treats it as rolled back if recovery already did.
+Retrying the caller's desired update is a new registry transaction with a fresh
+operation ID and one fresh state attempt. Unknown-outcome handling may reread
+only the original attempt; it never issues another state CAS. This prevents a
+live but slow updater from committing after recovery has fenced state and
+restored the source reservation. Ownership and expiry rules are not needed.
 
 **Alternatives rejected**: replacing the registry CIDRs without an operation
 record leaves no safe recovery; a second lock document is unnecessary and
@@ -213,6 +219,12 @@ allocation movement and exceed scope.
   writes. Reason: operators recover interrupted migration forward, while a
   pre-migration object restore would require external backup policy and
   impossible consistency guarantees (FR-24, FR-25; AC-43..AC-45).
+- **ASM-14**: A range update registry transaction permits one and only one
+  allocation-state CAS attempt. Unknown-outcome reads may repeat, but a known
+  precondition loss ends that transaction; a caller that retries obtains a new
+  `update_id`. Reason: once recovery fences state and restores the source, a
+  second state CAS under the stale transaction could commit destination ranges
+  without the registry reservation (FR-30, FR-31; AC-41, AC-42, AC-52).
 
 ## Adapted `speckit-analyze` findings (passes A-D and F)
 
@@ -235,6 +247,7 @@ and this file. Pass E was omitted by the pipeline rules.
 | C - Underspecification (review redraft) | New pool format choice and the registry v2 transition are not tied to a store-level fact. | ASM-11 makes registry v2 the explicit migration marker with `in_progress` and `complete`. |
 | F - Inconsistency (review redraft) | A child prefix-length configuration and its resolved CIDR state can diff despite matching existing create semantics. | D5 uses the existing `matchesRequest` rule in provider planning and library create re-runs. |
 | B - Ambiguity (review redraft) | CLI omission and policy flags can partially or silently mutate the desired set. | ASM-5 selects explicit mutators, opt-in whole-set replacement and usage-level mutual exclusion. |
+| F - Inconsistency (review redraft) | A stale state CAS is described as retryable even after a recovery fence can restore the source registry record. | ASM-14 makes the first state CAS final for that `update_id`; any caller retry starts a new registry transaction. |
 
 One `(proposed)` edit narrows NFR-1 to definite pre-commit failures and states
 the existing AC-52 unknown-outcome rule explicitly. All other unresolved details

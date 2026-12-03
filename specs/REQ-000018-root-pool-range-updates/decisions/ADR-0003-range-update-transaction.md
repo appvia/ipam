@@ -14,15 +14,21 @@ registry and that pool state cannot be one object-storage transaction.
 Evolve the existing root registry to v2 and add an `updating` record with an
 opaque operation ID, source and destination CIDR sets. A root update first CASes
 this record; overlap checks reserve the union of both sets. It then CASes v4
-state with the same operation ID. Exact reread evidence permits only that
-operation to commit-complete or roll back. Once state commits, the registry may
-remain conservatively `updating` after an activation failure and a retry can
-finish it. A later operation can safely take over an abandoned record without a
-clock: it CAS-fences the current v4 state at a new revision without changing
-range/use data. If the old update had committed, exact observation activates its
-destination. Otherwise the fence invalidates every stale prior-version state
-CAS and the exact old registry record is restored to its source. Next same-root
-updates, root create/overlap checks and `ipam doctor` invoke this recovery.
+state with the same operation ID. Each registry `updating` transaction permits
+at most one state CAS attempt. A known precondition loss ends that transaction:
+the updater rolls back its exact record if it still exists, or accepts that a
+recoverer already removed it. A caller retry starts a new registry transaction
+with a new operation ID; unknown-outcome handling may reread the original
+attempt but never issue a second state CAS. Exact reread evidence permits only
+that operation to commit-complete or roll back. Once state commits, the registry
+may remain conservatively `updating` after an activation failure and a retry
+can finish it. A later operation can safely take over an abandoned record
+without a clock: it CAS-fences the current v4 state at a new revision without
+changing range/use data. If the old update had committed, exact observation
+activates its destination. Otherwise the fence invalidates the transaction's
+sole prior-version state CAS and the exact old registry record is restored to
+its source. Next same-root updates, root create/overlap checks and `ipam doctor`
+invoke this recovery.
 
 ## Alternatives considered
 
@@ -41,4 +47,7 @@ use. Operation IDs and exact-state observation avoid clocks, leases and unsafe
 peer recovery. Allocation/child carve-out races on the updated pool are decided
 by the v4 state CAS, not by the registry. Fault-store coverage must include
 death before state commit, after commit, during registry activation, and during
-fencing; recovery remains conservative under repeated unknown outcomes.
+fencing, including the interleaving where the fence wins, the stale operation's
+state CAS loses and recovery restores source. That test must prove the stale
+operation issues no second state CAS under its old operation ID. Recovery
+remains conservative under repeated unknown outcomes.

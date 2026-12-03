@@ -142,16 +142,21 @@ second authoritative list. The public `Pool` value is assembled from v4 and v3.
    a generated operation ID, source set and destination set. Overlap checks use
    the union of source and destination for this record. This guarantees at most
    one pool reserves any address (FR-8, FR-31; AC-8, AC-41).
-5. CAS the v4 allocation-state document, changing only the named range set and
-   stamping the operation ID. If an allocation/carve-out CAS won first, this CAS
-   loses, the update revalidates the latest state, and retries; if the update
-   wins, a stale allocator/carve-out creator loses and retries against the new
-   ranges (FR-30, FR-31; AC-39, AC-40, AC-42, NFR-8).
-6. On known state write failure, CAS the exact updating record back to the old
-   active set. On unknown outcome, reread: if the state carries the operation
-   ID and desired ranges, the update is committed and is treated as success;
-   otherwise roll the reservation back (FR-10, FR-17; AC-13, AC-15, AC-18,
-   AC-52, NFR-1, NFR-4).
+5. CAS the v4 allocation-state document once, changing only the named range set
+   and stamping the operation ID. One registry `updating` transaction permits at
+   most one state `PutIfMatch` attempt. If allocation, carve-out creation or
+   another state mutation wins first, the range update CAS loses and cannot be
+   retried under that operation ID. If the update wins, a stale
+   allocator/carve-out creator loses and retries against the new ranges
+   (FR-30, FR-31; AC-39, AC-40, AC-42, NFR-8).
+6. On a known state precondition failure, CAS the exact updating record back to
+   the old active set, or accept that recovery already removed it. A caller may
+   revalidate and start a new registry transaction with a fresh operation ID;
+   it must not issue a second state CAS for the old transaction. On unknown
+   outcome, reread the result of that same attempt: if state carries the
+   operation ID and desired ranges, the update is committed and is treated as
+   success; otherwise roll the reservation back (FR-10, FR-17; AC-13, AC-15,
+   AC-18, AC-52, NFR-1, NFR-4).
 7. After state commit, CAS the registry record to `active` with the new set.
    Failure of this housekeeping step cannot expose stale pool ranges: the
    authoritative state is already committed and the registry still reserves a
@@ -202,7 +207,7 @@ The following names are design-time proposals, not executed claims.
 | AC-27..AC-30, AC-34, NFR-6 | `TestMigrateRangesPreservesState`: 100 root/child migration and repeat trials, including death between v3 marker and v4 state. Frozen source recovery, fail-closed marker/pre-v4 reads and exact resume are asserted; IDs, carve-outs and CIDRs remain equal and second run has zero writes. |
 | AC-31, AC-32, AC-37, NFR-7 | Provider `StateUpgraders` fixtures for flat root and child state; computed flat CIDRs equal named CIDRs and 100 plans contain zero replacements. |
 | AC-35, AC-36 | `TestRenameRangePreservesUse`: matching CIDR under a different name succeeds in library/CLI/provider and no pool/allocation identity changes. |
-| AC-39, AC-40, AC-41, AC-42, NFR-8 | Barrier `TestRangeUpdateAllocationRace`, `TestRangeUpdateChildRace`, `TestRangeUpdateRootOverlapRace`, `TestSamePoolRangeUpdateRace` and `TestRangeUpdateFencesAbandonedTransaction` across 100 trials each with `withoutPoolLocks`; fault cases cover death before state commit, after commit and during registry activation. |
+| AC-39, AC-40, AC-41, AC-42, NFR-8 | Barrier `TestRangeUpdateAllocationRace`, `TestRangeUpdateChildRace`, `TestRangeUpdateRootOverlapRace`, `TestSamePoolRangeUpdateRace` and `TestRangeUpdateFencesAbandonedTransaction` across 100 trials each with `withoutPoolLocks`; fault cases cover death before state commit, after commit and during registry activation, plus the interleaving where recovery fences, the stale updater loses, and registry activation restores the source. The final case asserts that no stale state CAS retry occurs under the old operation ID. |
 | AC-43..AC-45 | Codec regression tests prove old decoders reject v3/v4; migrated operations perform zero writes that omit names. |
 | AC-47 | Empty-set table case fails `range_request` and leaves storage bytes unchanged. |
 

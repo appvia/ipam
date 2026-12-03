@@ -105,15 +105,20 @@ point. The root registry v2 transaction orders it as follows:
 1. CAS an `active` registry entry to `updating` with `update_id`, source and
    destination CIDR sets. A same-store addition that overlaps another entry
    returns `overlap` before state changes.
-2. Read/re-read v4 state and validate use against destination. CAS v4 state at
-   its latest opaque version, stamping the same update ID. Stale state retries
-   the complete validation; an existing different committed range change is
-   not merged.
-3. On a definite failure before the state CAS commits, CAS the exact
-   `update_id` back to `active` with the source set. The public ranges and all
-   allocation/carve-out bytes remain unchanged.
-4. On `ErrUnknownOutcome`, read v4 state. Commit is proven only when the state
-   has the exact update ID and destination ranges. Otherwise retry/rollback.
+2. Read v4 state, validate use against destination and issue exactly one CAS of
+   v4 state, stamping the same update ID. That is the only state CAS permitted
+   for this registry transaction; stale state is not re-read into a second CAS.
+3. On a known `ErrPreconditionFailed` from that one state CAS, end the
+   transaction and CAS the exact `update_id` back to `active` with the source
+   set. If recovery has already removed or activated the exact record, accept
+   recovery's outcome. Any complete validation retry starts a new registry
+   transaction with a fresh `update_id`, after the old reservation is known to
+   be absent or restored. The public ranges and all allocation/carve-out bytes
+   remain unchanged by the lost attempt.
+4. On `ErrUnknownOutcome`, repeat only state rereads for this same CAS attempt.
+   Commit is proven only when state has the exact update ID and destination
+   ranges; otherwise roll the exact registry record back. No second state CAS is
+   allowed while proving or rejecting the unknown outcome.
 5. CAS `updating -> active` with destination. If that write fails after a proven
    state commit, return the committed pool; recovery/retry completes the
    conservative registry state.
@@ -128,14 +133,17 @@ encounters `updating`, recovery first fences the state:
    the fencing write and changes no range, allocation or carve-out value.
 3. If the pre-fence state already has the stale `update_id` and destination,
    complete its registry entry to `active` destination. Otherwise, the fresh
-   fence makes the stale operation's prior-version state CAS lose; recover the
-   exact stale registry record to `active` source. On contention, restart by
-   exact reread; on unknown outcome, prove the fresh fence revision before
-   proceeding.
+   fence makes the stale operation's sole prior-version state CAS lose; recover
+   the exact stale registry record to `active` source. On contention, restart
+   recovery by exact reread; on unknown outcome, prove the fresh fence revision
+   before proceeding.
 
 Every registry recovery CAS includes the observed stale `update_id`. The stale
 operation can neither commit state after a successful fence nor activate a
-different update. No completed run can be aged out.
+different update. Its precondition loss terminates the old transaction; it may
+roll back only its own still-present record and cannot issue another state CAS
+until a caller starts a new registry transaction. No completed run can be aged
+out.
 
 The registry reserves source union destination for the full transition. This
 prevents a removed range being handed to another root before the pool CAS is
@@ -151,8 +159,10 @@ Consequently:
   rejects a removal/narrowing;
 - range update first: an allocation's stale state CAS loses and recomputes
   against retained ranges;
-- two root-range removals/updates: one CAS wins; the other retries from the
-  latest state or returns the existing contention result.
+- two root-range removals/updates: one state CAS wins. The other ends and rolls
+  back its `updating` transaction, then may return contention or retry as a new
+  registry transaction with a fresh `update_id`; it never retries the state CAS
+  under the old transaction.
 
 Correctness is required with the in-process pool lock disabled (AC-39, AC-40,
 AC-42, NFR-8).
