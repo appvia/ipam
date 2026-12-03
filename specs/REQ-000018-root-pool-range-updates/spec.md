@@ -26,6 +26,12 @@ As an IPAM maintainer, I submit an invalid or disruptive range update and receiv
 
 **Why this priority**: A rejected range update must not make existing allocations unavailable or leave the pool in a partially updated state.
 
+### Journey 4 - Reject child-pool range updates without breaking future compatibility (Priority: P2)
+
+As an IPAM maintainer, I request a range update for an existing child pool through the library, CLI or Terraform provider. This Requirement rejects the update as unsupported for child pools without changing the child, its parent carve-out or its allocations, while the public update contract remains usable for child pools in a later Requirement.
+
+**Why this priority**: The current rejection must be safe and must not force a breaking public change when child-pool range updates are introduced later.
+
 ## Functional requirements
 
 - **FR-1**: The system must allow an operator or caller to request the addition or removal of one or more ranges on an existing root pool through each supported surface: the library, CLI and Terraform provider.
@@ -43,6 +49,9 @@ As an IPAM maintainer, I submit an invalid or disruptive range update and receiv
 - **FR-13**: Repeating an already applied desired range set must not replace the pool, change its identity or duplicate or alter any allocation.
 - **FR-14**: Range removal and mixed add/remove updates must fail safely when a removed address is used; the Terraform provider must report the failure instead of replacing the pool to evade the restriction.
 - **FR-15**: Updating only a root pool's ranges must not create, move or release any allocation or child pool; moving current use between ranges remains unsupported.
+- **FR-16**: The library operation, CLI flags and Terraform range attribute must address a pool by identity and must not be designed or named as root-only; the same public range-update shape must remain available for a later Requirement to add child-pool support without a breaking change.
+- **FR-17**: In this Requirement, a range update on an existing child pool must be rejected as unsupported for child pools, with an identifiable failure, through every supported surface.
+- **FR-18**: A rejected child-pool range update must not replace or otherwise change the child pool, its carve-out in the parent, or any allocation in either pool; a Terraform change to a child range must not plan as a replacement.
 
 ## Acceptance criteria *(mandatory)*
 
@@ -75,6 +84,10 @@ As an IPAM maintainer, I submit an invalid or disruptive range update and receiv
 - **AC-24**: **Given** a proposed addition whose address is contained within a removed unused range in a mixed update, **When** the resulting range set is otherwise valid, **Then** the addition and removal are evaluated as one update and the final range set, rather than the intermediate steps, determines the result.
 - **AC-25**: **Given** a stored allocation or child carve-out outside a retained range in the proposed set, **When** the update is validated, **Then** the system rejects the update even if another proposed range contains a non-overlapping alternative address for that use.
 - **AC-26**: **Given** an update that fails after it has been accepted for processing, **When** the caller observes the root pool and its allocations, **Then** the operation has either the complete new range set or the complete previous range set and never a partially applied combination.
+- **AC-27**: **Given** an existing child pool with allocations, **When** an operator requests a range update through the library, **Then** the request is rejected as unsupported for child pools and the child pool, its parent carve-out and all allocations are unchanged.
+- **AC-28**: **Given** an existing child pool with allocations, **When** an operator requests a range update through the CLI, **Then** the request is rejected as unsupported for child pools and the child pool, its parent carve-out and all allocations are unchanged.
+- **AC-29**: **Given** an existing child pool managed by Terraform, **When** an operator changes its range attribute, **Then** the plan does not propose replacement and reconciliation rejects the update as unsupported for child pools while preserving the child, its parent carve-out and all allocations.
+- **AC-30**: **Given** a range-update request for a pool, **When** a reviewer inspects the public library operation, CLI flags and Terraform range attribute presented for this feature, **Then** each addresses the pool by identity and none is named or shaped as root-only.
 
 ## Non-functional requirements *(mandatory)*
 
@@ -82,7 +95,7 @@ As an IPAM maintainer, I submit an invalid or disruptive range update and receiv
 - **NFR-2**: Across 100 deterministic equivalent updates, the library, CLI and Terraform provider produce the same accepted or rejected outcome in 100% of cases.
 - **NFR-3**: An addition-only Terraform update has 0 pool replacements and 0 changes to existing allocation identities across 100 deterministic reconciliations.
 - **NFR-4**: Validation covers 100% of proposed ranges before 1 successful root-pool range update is visible; an update exposes 0 partially applied range sets.
-- **NFR-5**: Each of the 3 supported surfaces reports a distinguishable rejection category for 100% of the 4 required failure classes: invalid CIDR input, address-family mismatch, overlap and removal of address space in use.
+- **NFR-5**: Each of the 3 supported surfaces reports a distinguishable rejection category for 100% of the 5 required failure classes: invalid CIDR input, address-family mismatch, overlap, removal of address space in use and unsupported child-pool range updates.
 
 ## Key entities *(include if the feature involves data)*
 
@@ -91,6 +104,7 @@ As an IPAM maintainer, I submit an invalid or disruptive range update and receiv
 - **Proposed range update**: A request to add or remove ranges from a root pool, evaluated against the complete resulting canonical range set and not against movement of existing use.
 - **Allocation**: Existing use of address space within a pool, with a stable identity and assigned CIDR.
 - **Child carve-out**: Existing address space reserved from a root pool for a child pool.
+- **Child pool**: An existing pool whose range is carved from a root pool; range updates remain unsupported for this Requirement.
 - **In-place update**: A successful range change whose visible pool identity and existing allocation state remain the same.
 
 ## Out of scope *(mandatory)*
@@ -102,14 +116,15 @@ As an IPAM maintainer, I submit an invalid or disruptive range update and receiv
 - Automatically migrating existing allocations or child pools to newly added or retained ranges.
 - Automatically repairing overlapping root pools that pre-date root-overlap prevention.
 - Storage backend, endpoint, authentication, credential or deployment changes.
-- Choosing the public operation names, CLI flags, provider schema or internal design.
+- Adding, removing or changing ranges on child pools, including multiple carve-outs per child; this is a follow-on Requirement.
+- Choosing the public operation names, CLI flags, provider schema or internal design, except that each must satisfy the child-pool compatibility requirements in FR-16 through FR-18 and must not be root-only in shape.
 
 ## Assumptions *(mandatory; may be empty)*
 
 - **ASM-1**: Range additions are canonicalized and checked for the pool address family, overlap within the proposed range set and overlap with other root pools; this follows existing CIDR canonicalisation and overlap conventions. (confirm in review)
 - **ASM-2**: A range can be removed only when no allocation or child carve-out uses it or its address space; a request that removes or changes a used range is rejected without changing the pool. (confirm in review)
 - **ASM-3**: A range-only update preserves pool identity, policy, metadata and every unaffected allocation; moving allocations between ranges remains out of scope. (confirm in review)
-- **ASM-4**: In the Terraform provider, a change that only adds ranges uses an in-place update; range removal or mixed changes follow the existing provider update path and fail safely if allocations are in the affected range. (confirm in review)
+- **ASM-4**: Correcting the brief's assumption line "In the Terraform provider, a change that only adds ranges uses an in-place update", the Terraform range attribute changed in place for root pools is the same attribute a child pool will use when child range updates are supported later; addition-only root changes are in place, while child changes are rejected without replacement in this Requirement. (accepted review correction; see clarifications.md)
 
 ## Open questions *(blockers only, at most 3; empty before G2)*
 
