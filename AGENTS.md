@@ -5,10 +5,12 @@
 **Branch:** main
 
 ## OVERVIEW
+
 Go IPAM client library (`github.com/appvia/ipam`, module root = client entrypoint) that keeps CIDR pools as JSON documents in object storage and coordinates writers only through conditional writes (CAS). Ships the cobra CLI `ipam`. Go 1.27.3 / golangci-lint 2.14.0 pinned in `mise.toml`.
 
 ## STRUCTURE
-```
+
+```text
 ipam/
 ├── *.go              # package ipam: Client, pools, allocations, Open URL parser
 ├── internal/alloc    # pure in-memory CIDR math (Next/explicit, netipx); no I/O
@@ -19,6 +21,7 @@ ipam/
 ```
 
 ## WHERE TO LOOK
+
 | Task | Location | Notes |
 |------|----------|-------|
 | Client options, retry/backoff, per-pool mutex | `client.go` | defaults: 8 attempts, 10ms base, 250ms cap |
@@ -31,6 +34,7 @@ ipam/
 | Runnable examples | `example_test.go` | `go test -run Example .` |
 
 ## CODE MAP
+
 Centrality unmeasured (gopls not used); roles from source.
 
 | Symbol | Type | Location | Role |
@@ -43,6 +47,7 @@ Centrality unmeasured (gopls not used); roles from source.
 | `storagetest.Run` | func | `storage/storagetest/contract.go` | backend contract suite |
 
 ## CONVENTIONS
+
 - Two docs per pool: `pools/<id>.json` + `allocations/<id>.json`, same random 16-byte hex `incarnation`; bridge reads use the legacy `reservations/<id>.json` key before explicit migration. Usable only when exactly one authoritative allocation-state document exists and matches the pool incarnation. Mismatch on every attempt -> `pool_incomplete` (wraps `ErrNotFound`); both keys -> migration conflict.
 - Child pool create order: parent carve-out (`pool:<child>:<incarnation>`) -> child allocation-state document -> child pool doc. Before migration the bridge keeps the legacy `reservations` key for compatibility. `CreatePool` only ever `CreateIfAbsent`s and never adopts a doc it did not write; `DeletePool` clears all residue shapes; it never scans for abandoned carve-outs.
 - Retry loop: read version -> mutate -> `PutIfMatch`/`DeleteIfMatch`; `ErrPreconditionFailed` -> re-read + full-jitter backoff (`waitRetry`); exhaustion -> `contentionError`.
@@ -56,6 +61,7 @@ Centrality unmeasured (gopls not used); roles from source.
 - Errors wrap with `%w` and keep sentinel identity; `errors.Join` for multi-cause.
 
 ## ANTI-PATTERNS (THIS PROJECT)
+
 - NEVER weaken `open.go` guards: user-info, fragments, control chars, `//`/`.`/`..` segments, unknown query keys, repeated params, azblob query (SAS) and ports, non-http(s) S3 endpoints, IP-literal buckets are all rejected on purpose. Tests in `open_test.go`/`open_message_test.go` pin them.
 - NEVER echo the raw URL, connection string, keys or tokens in error text (`argumentError`, `invalidURL` give reasons only). Credentials come from env, never the URL.
 - NEVER add locks/leases as a correctness mechanism; storage CAS is the only one.
@@ -63,6 +69,7 @@ Centrality unmeasured (gopls not used); roles from source.
 - Do not release a `pool:<child>:<incarnation>` carve-out while a `CreatePool` for that child may still run.
 
 ## COMMANDS
+
 ```bash
 make build              # go build -ldflags "-X main.version=$(VERSION)" -o ipam ./cmd/ipam
 make test               # go test ./... -count=1 -race -timeout 20m
@@ -70,6 +77,7 @@ make test-integration   # go test -tags integration ./... -count=1 (needs emulat
 make lint               # golangci-lint run + scripts/license-headers.sh --check
 make license-headers    # add missing Copyright/SPDX headers to tracked files (.go .sh .tf .yml .yaml .toml Makefile .gitignore)
 make test-scripts       # scenario tests for scripts/license-headers.sh
+make lint-docs          # markdownlint-cli2 over every Markdown file (.markdownlint-cli2.jsonc)
 go test -run Example .
 GATE_SEEDS=200 go test -run 'TestLifecycleStressMemory' -race .   # memory stress seeds (default 20; GATE_OFFSET shifts)
 GATE_LOCAL_SEEDS=10 go test -run TestLifecycleStressLocal -race . # local seeds (default 3; GATE_LOCAL_START)
@@ -77,7 +85,8 @@ GATE_CREATE_ITERATIONS=1000 go test -run TestCreatePoolRaceLocalLoop .
 ```
 
 ## NOTES
-- CI (`.github/workflows/test.yml`): `go test ./...` on ubuntu, macos and windows (`-race` on ubuntu only via `make test`); a separate ubuntu `lint` job runs golangci-lint and the license header check; emulators + probe + `make test-integration` on ubuntu. Test and release jobs install tools only through SHA-pinned `jdx/mise-action`, with `MISE_LOCKED=1`, `GOTOOLCHAIN=local`, and setup caching disabled. Versions live only in `mise.toml`; commit `mise.lock` and `.mise/locks/` alongside pin changes. `TestConstitutionCIII4Toolchain` guards this policy.
+
+- CI (`.github/workflows/test.yml`): `go test ./...` on ubuntu, macos and windows (`-race` on ubuntu only via `make test`); a separate ubuntu `lint` job runs golangci-lint and the license header check; a `lint-docs` job runs `make lint-docs`; emulators + probe + `make test-integration` on ubuntu. Test and release jobs install tools only through SHA-pinned `jdx/mise-action`, with `MISE_LOCKED=1`, `GOTOOLCHAIN=local`, and setup caching disabled. Versions live only in `mise.toml`; commit `mise.lock` and `.mise/locks/` alongside pin changes. `TestConstitutionCIII4Toolchain` guards this policy.
 - Headers: `scripts/license-headers.sh` adds/checks the Apache-2.0 header on non-Go files too (CI step `License headers`); golangci `goheader` enforces Go files. `testdata/`, `docs/` and `templates/` are skipped.
 - Cross-process tests re-exec the test binary via `IPAM_CROSS_PROCESS_WORKER`/`IPAM_CROSS_PROCESS_DIRECTORY` (root) and `IPAM_LOCAL_CROSS_PROCESS_DIR`/`IPAM_LOCAL_FRESH_DIR` (storage/local); do not set them by hand.
 - `.omo/` and `.codegraph/` are gitignored tooling state; the probe writes `.omo/evidence/emulators.json`.

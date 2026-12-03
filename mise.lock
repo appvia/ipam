@@ -167,3 +167,9 @@ version = "3.37.0"
 aube = { path = ".mise/locks/npm-azurite/3.37.0", digest = "sha256:c4017c5e6acf331c8af345491d3e7f859e2addec90bb79c6d7576c9f5d815c13" }
 backend = "npm:azurite"
 specifiers = ["3.37.0"]
+
+[[tools."npm:markdownlint-cli2"]]
+version = "0.24.0"
+aube = { path = ".mise/locks/npm-markdownlint-cli2/0.24.0", digest = "sha256:4379562b5721fdce7391278c2f5b88c1f5c2d0d534e51eb959f546a0f29e3f84" }
+backend = "npm:markdownlint-cli2"
+specifiers = ["0.24.0"]
