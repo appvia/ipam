@@ -21,12 +21,12 @@ Each principle bullet carries a stable id, `C-<roman>.<n>` (roman numeral of the
 
 ### II. Test standards
 
-- **C-II.1** Every acceptance criterion (`AC-n`) has proof, and the PR maps each AC to it. An AC about behaviour is proven by at least one named automated test. An AC about a document's structure (it exists, has the required sections, its paths and links resolve, it validates against a schema) is proven by an automated check in CI. An AC about what a document or decision says (a spec, an ADR, a runbook) is proven by review against the AC, not by a test.
+- **C-II.1** Every acceptance criterion (`AC-n`) has proof, and the PR maps each AC to it. An AC about behaviour is proven by at least one named automated test. An AC about a document's structure (it exists, its Markdown is well formed, its paths and links resolve, it validates against a schema) is proven by a general-purpose tool that CI runs over the repository's documents, such as a Markdown linter, a link checker or a schema validator, never by a test in the product's test suite. An AC about what a document or decision says (a spec, an ADR, a runbook) is proven by review against the AC, not by a test.
 - **C-II.2** A Bug fix starts with a failing regression test for the violated AC, and the fix follows in a later commit. A Bug that cites a constitution rule (`C-n.m`) instead starts with an automated check (CI job, lint or test) that fails while that rule is broken, and the fix follows in a later commit.
 - **C-II.3** Tests are deterministic: no fixed sleeps, no reliance on wall-clock timing, no network calls to real third-party services.
 - **C-II.4** CI runs the full test suite on every pull request. A red build is never merged.
 - **C-II.5** Tests may not be skipped, deleted or weakened to make a build pass.
-- **C-II.6** Tests prove the product, not themselves. A test does not assert on prose: it reads a document only when code or tooling consumes it (a schema, generated output, an executed example) or to check its structure, never to match its wording. A test exercises the repository's own code; it does not prove an AC by running behaviour defined inside the test itself, such as a reference implementation of a contract the product does not yet implement. Shared fakes and test doubles for the product's dependencies are fine.
+- **C-II.6** Tests prove the product, not themselves. A test does not assert on prose: it reads a document only when code or tooling consumes it (a schema, generated output, an executed example). A test never reads Markdown documentation, whether to match its wording or to check its headings, links or structure. A test exercises the repository's own code; it does not prove an AC by running behaviour defined inside the test itself, such as a reference implementation of a contract the product does not yet implement. Shared fakes and test doubles for the product's dependencies are fine.
 
 ### III. Technology choice
 
