@@ -179,7 +179,7 @@ The following names are design-time proposals, not executed claims.
 | --- | --- |
 | AC-1..AC-9, AC-48, AC-49 | `TestUpdatePoolRangesValidationMatrix`: IPv4/IPv6 additions, mapped/canonical input, address-family and overlap/finality, adjacent ranges, idempotent equivalent order/spelling. |
 | AC-10..AC-14, AC-20..AC-22, AC-38, AC-50, AC-51 | `TestUpdatePoolRangesInUseAndAtomicity`: unused remove, add/remove mixture, contained use, safe widen, unused CIDR change, alternative-range rejection and complete-state CAS. |
-| AC-15, AC-49, AC-52, NFR-1, NFR-4 | 100 fault-seeded `TestUpdatePoolRangesFailureAtomicity` trials, including pre-write, unknown-landed, unknown-dropped and compensation failures; assert one exact old or new complete state. |
+| AC-15, AC-49, AC-52, NFR-1, NFR-4 | 100 fault-seeded `TestUpdatePoolRangesFailureAtomicity` trials. Definite pre-commit failures assert the exact previous state; unknown-landed/unknown-dropped and compensation outcomes are reread and assert either exact complete old or exact complete committed state. |
 | AC-16, AC-17, AC-23, AC-25, AC-36, AC-37, NFR-3, NFR-7 | Provider acceptance tests and 100 state plans/updates assert no replacement and preserve allocation IDs for add/remove/change/rename; child and in-use changes fail at plan/apply. |
 | AC-18, AC-19, AC-24, AC-26, AC-33, AC-46, NFR-2, NFR-5 | `TestRangeFailureCategories` and provider diagnostic tests submit each equivalent case through library/CLI/provider and assert the one stable reason among the seven classes. |
 | AC-27..AC-30, AC-34, NFR-6 | `TestMigrateRangesPreservesState`: 100 root/child migration and repeat trials, including interrupted pool-marker/state-key transitions; IDs, carve-outs and CIDRs remain equal and second run has zero writes. |

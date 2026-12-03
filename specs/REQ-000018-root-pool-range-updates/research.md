@@ -172,11 +172,13 @@ and this file. Pass E was omitted by the pipeline rules.
 | C - Underspecification | A two-object transaction lacks a failure category for interrupted root-registry housekeeping. | D2/ASM-7 define operation-stamped completion/recovery as internal state, not a new user failure. |
 | C - Underspecification | The range union does not name the public state after child creation with a prefix-length request. | The child state stores the resolved explicit CIDR under the default/operator name; the prefix request remains accepted only at creation and reserved for future child updates (D6). |
 | D - Constitution | No conflict. No auth/data boundary changes; exact stack pins remain; all behavior has deterministic proof. | Plan Constitution Check. |
+| F - Inconsistency | NFR-1 requires every update "failure" to preserve the previous state, while AC-52 permits a request that may have committed before an unknown response to resolve to the complete new state. | Propose a minimal NFR-1 edit distinguishing definite pre-commit failure from unknown-outcome reread; preserve AC-52 and all numbered identifiers. |
 | F - Inconsistency | Existing terms `CIDRs`, `ranges` and `range requests` can describe the same address. | `data-model.md` defines `Ranges` as authoritative named entries and `CIDRs` as a derived flat view only. No AC is renamed. |
 | F - Inconsistency | Provider is named by the spec but is not listed under the `ipam` product's code repos. | The separate registered `terraform-provider-ipam` repo is made explicit in the plan and ADR-0001; no outcome change. |
 
-No `(proposed)` spec edits are required: every unresolved detail is an
-implementation choice inside the approved outcome.
+One `(proposed)` edit narrows NFR-1 to definite pre-commit failures and states
+the existing AC-52 unknown-outcome rule explicitly. All other unresolved details
+are implementation choices inside the approved outcome.
 
 ## Open blockers
 
