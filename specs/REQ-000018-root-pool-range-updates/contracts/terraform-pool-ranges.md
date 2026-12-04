@@ -5,6 +5,10 @@ AC-23..AC-25, AC-31, AC-32, AC-36, AC-37, AC-44.
 **Consumers**: `appvia/terraform-provider-ipam`, its acceptance tests and
 generated documentation.
 
+> **Hand-off contract.** Not delivered by REQ-000018 (D1 in
+> `clarifications.md`). A follow-up Requirement in
+> `appvia/terraform-provider-ipam` implements it against the released library.
+
 ## Resource shape
 
 `ipam_pool` adds an authoritative `ranges` map. The map key is the range name;

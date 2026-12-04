@@ -73,3 +73,13 @@ Author answers and accepted review corrections are recorded below. The first-dra
 **Source**: [Changes-requested review on specification PR 149](https://github.com/appvia/ipam/pull/149#pullrequestreview-6168996138)
 
 The same review asked for migration timing to be made explicit. ASM-5 applies the recommended reading that migration is an explicit idempotent operator action after client rollout; it is not a read side effect. Pre-migration pools remain usable until that action.
+
+## D1 - Deliver the Terraform provider separately
+
+**Question**: The ipam product's only code repository is `appvia/ipam`, but the approved design also changes `appvia/terraform-provider-ipam`, a separate registered product. Slicing cannot create Stories outside the product's code repositories. How should the provider work be delivered?
+
+**Answered by**: Requirement author matt-FFFFFF (repository member).
+
+**Answer**: This Requirement delivers the library and CLI only. The provider work moves to a follow-up Requirement in `appvia/terraform-provider-ipam`, built against the released library, with `contracts/terraform-pool-ranges.md` as its hand-off. Provider-only requirements and acceptance criteria keep their ids and are marked deferred; requirements that named all three surfaces now name the library and CLI.
+
+**Source**: [Story-slicing failure on Requirement 18](https://github.com/appvia/ipam/issues/18#issuecomment-7391000755)

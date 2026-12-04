@@ -3,6 +3,10 @@
 **Status**: Proposed for G3
 **Trace**: AC-1..AC-52; constitution III.
 
+> **Amended by D1 (`clarifications.md`)**: this Requirement implements only the
+> `appvia/ipam` part. The provider part of the decision below is carried by a
+> follow-up Requirement in `appvia/terraform-provider-ipam`.
+
 ## Context
 
 `appvia/ipam` is a Go 1.27.3 library and Cobra CLI with a CAS-only object-storage
