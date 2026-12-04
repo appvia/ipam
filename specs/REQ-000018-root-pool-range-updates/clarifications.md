@@ -80,6 +80,6 @@ The same review asked for migration timing to be made explicit. ASM-5 applies th
 
 **Answered by**: Requirement author matt-FFFFFF (repository member).
 
-**Answer**: This Requirement delivers the library and CLI only. The provider work moves to a follow-up Requirement in `appvia/terraform-provider-ipam`, built against the released library, with `contracts/terraform-pool-ranges.md` as its hand-off. Provider-only requirements and acceptance criteria keep their ids and are marked deferred; requirements that named all three surfaces now name the library and CLI.
+**Answer**: This Requirement delivers the library and CLI only. The provider work moves to [appvia/terraform-provider-ipam#31](https://github.com/appvia/terraform-provider-ipam/issues/31) in `appvia/terraform-provider-ipam`, built against the released library, with `contracts/terraform-pool-ranges.md` as its hand-off. Provider-only requirements and acceptance criteria move to that issue; their ids stay in `spec.md` as stubs that link to it; requirements that named all three surfaces now name the library and CLI.
 
 **Source**: [Story-slicing failure on Requirement 18](https://github.com/appvia/ipam/issues/18#issuecomment-7391000755)

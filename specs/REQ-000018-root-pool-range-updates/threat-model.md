@@ -10,7 +10,7 @@ This is a design threat assessment. It does not claim implementation or exploit
 evidence and does not alter the architecture. Examples contain only fictional
 identifiers and documentation address space.
 
-Terraform rows (for example T-11) apply to the provider follow-up Requirement
+Terraform rows (for example T-11) apply to [appvia/terraform-provider-ipam#31](https://github.com/appvia/terraform-provider-ipam/issues/31)
 (D1 in `clarifications.md`); their mitigations are not delivered here.
 
 ## Scope, assets and trust boundaries

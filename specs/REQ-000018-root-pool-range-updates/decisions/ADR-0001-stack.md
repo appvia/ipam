@@ -5,7 +5,7 @@
 
 > **Amended by D1 (`clarifications.md`)**: this Requirement implements only the
 > `appvia/ipam` part. The provider part of the decision below is carried by a
-> follow-up Requirement in `appvia/terraform-provider-ipam`.
+> follow-up Requirement, [appvia/terraform-provider-ipam#31](https://github.com/appvia/terraform-provider-ipam/issues/31).
 
 ## Context
 

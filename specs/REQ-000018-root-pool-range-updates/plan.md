@@ -21,14 +21,14 @@ CIDRs so an interruption before v4 cannot lose the only range evidence.
 Pre-migration clients present deterministic synthetic names without writing,
 and registry v2 records when the whole store can create only v3/v4 pools. The
 library and Cobra CLI expose the same named-set and error contract. This
-satisfies every AC in AC-1..AC-52 except the provider-only ones the spec defers
+satisfies every AC in AC-1..AC-52 except the provider-only ones moved to appvia/terraform-provider-ipam#31
 (AC-16, AC-17, AC-23, AC-25, AC-31, AC-32, AC-36, AC-37; FR-13, FR-26, FR-27;
 NFR-3, NFR-7), including in-place updates, unsupported child updates and
 concurrency.
 
 **Scope change (D1 in clarifications.md)**: only `appvia/ipam` is in this
 Requirement. The provider rows below record the hand-off for the follow-up
-Requirement in `appvia/terraform-provider-ipam`; they are not sliced or built
+Requirement [appvia/terraform-provider-ipam#31](https://github.com/appvia/terraform-provider-ipam/issues/31); they are not sliced or built
 here, and every Story uses repo `appvia/ipam` and area `ipam`.
 
 ## Technical context
@@ -46,8 +46,8 @@ present. Use `make build`, `make test` and `make lint` in the library, plus
 
 **Repositories touched**: `appvia/ipam` only, for library, codec, migration,
 CLI and storage protocol. Resource schema, state upgrade, plan/update behavior
-and provider diagnostics in `appvia/terraform-provider-ipam` follow in a
-separate Requirement in that product (D1).
+and provider diagnostics in `appvia/terraform-provider-ipam` follow in
+[appvia/terraform-provider-ipam#31](https://github.com/appvia/terraform-provider-ipam/issues/31) (D1).
 
 **Storage**: Existing S3, Azure Blob, local and memory stores only. Pool ranges
 move into schema-v4 `allocations/<id>.json`; the pool definition becomes schema
@@ -102,8 +102,8 @@ new service or non-CAS coordination.
 | Range update protocol | appvia/ipam | Child refusal, use validation, same-state CAS and unknown-outcome reread. | AC-1, AC-2, AC-10..AC-15, AC-20..AC-26, AC-35, AC-38..AC-40 |
 | Root registry v2 | appvia/ipam | Reserve the union of old/proposed root ranges in an `updating` record; complete, roll back or fence/recover that exact record; identify store migration format. | AC-8, AC-41, AC-42, NFR-8 |
 | CLI ranges and migration | appvia/ipam | Resolve explicit add/remove/rename mutators, or opt-in whole-set replacement, to one desired set and run explicit range migration with machine-readable report. | AC-1..AC-3, AC-10, AC-15, AC-18..AC-21, AC-27..AC-30, AC-35 |
-| Provider range resource/state (deferred: follow-up Requirement) | appvia/terraform-provider-ipam | One name-keyed `ranges` input, deprecated computed legacy state, semantic prefix-length equality, state upgrader and in-place range update. | AC-16, AC-17, AC-19, AC-23, AC-25, AC-31, AC-32, AC-36, AC-37, AC-44 |
-| Cross-surface diagnostics | appvia/ipam | Map every required category to the same library reason and CLI output; the provider follow-up maps the same reasons. | AC-18, AC-19, AC-24, AC-26, AC-43..AC-46, NFR-2, NFR-5 |
+| Provider range resource/state (moved to appvia/terraform-provider-ipam#31) | appvia/terraform-provider-ipam | One name-keyed `ranges` input, deprecated computed legacy state, semantic prefix-length equality, state upgrader and in-place range update. | AC-16, AC-17, AC-19, AC-23, AC-25, AC-31, AC-32, AC-36, AC-37, AC-44 |
+| Cross-surface diagnostics | appvia/ipam | Map every required category to the same library reason and CLI output; appvia/terraform-provider-ipam#31 maps the same reasons. | AC-18, AC-19, AC-24, AC-26, AC-43..AC-46, NFR-2, NFR-5 |
 
 ## Contracts
 
@@ -174,12 +174,12 @@ second authoritative list. The public `Pool` value is assembled from v4 and v3.
 
 ## Rollout
 
-1. Release the library/CLI bridge. The provider follow-up picks it up later. The bridge
+1. Release the library/CLI bridge. appvia/terraform-provider-ipam#31 picks it up later. The bridge
    reads v1/v2 pool + v1/v2/v3 allocation forms, derives the exact FR-20 names
    and writes only the existing form (FR-23, FR-25; AC-30, AC-43..AC-45).
 2. Upgrade every library and CLI process that can share a store. Do not
    migrate a store that a Terraform provider writes to until the provider
-   follow-up has shipped (ASM-7).
+   Requirement appvia/terraform-provider-ipam#31 has shipped (ASM-7).
    Quiesce writers, then run `ipam migrate ranges --confirm-all-clients-upgraded`.
    This selects registry v2 with `range_migration: in_progress`, which is the
    store-level cutover fact. The operator examines migrated/unchanged/conflicted/
@@ -193,9 +193,9 @@ second authoritative list. The public `Pool` value is assembled from v4 and v3.
    `range_migration: complete`, after which all new roots and children are
    created as v3/v4. Repeats finish interrupted transitions or report unchanged;
    no read writes conversion (ADR-0004; FR-23, AC-29, AC-30, AC-45).
-4. Resume workloads on the matching release. In the provider follow-up, state
+4. Resume workloads on the matching release. In appvia/terraform-provider-ipam#31, state
    upgrades derive the same names through the library helper and plan zero
-   replacements (deferred FR-26, FR-27; AC-31, AC-32, AC-37, NFR-7).
+   replacements (moved FR-26, FR-27; AC-31, AC-32, AC-37, NFR-7).
 5. Migration is one-way; rollback to old clients is unsupported. Recover every
    interruption forward with rerun/fencing and retain normal object-store backup
    only for disaster recovery, not as an approved downgrade procedure. Never run
@@ -211,10 +211,10 @@ The following names are design-time proposals, not executed claims.
 | AC-1..AC-9, AC-48, AC-49 | `TestUpdatePoolRangesValidationMatrix`: IPv4/IPv6 additions, mapped/canonical input, address-family and overlap/finality, adjacent ranges, idempotent equivalent order/spelling. |
 | AC-10..AC-14, AC-20..AC-22, AC-38, AC-50, AC-51 | `TestUpdatePoolRangesInUseAndAtomicity`: unused remove, add/remove mixture, contained use, safe widen, unused CIDR change, alternative-range rejection and complete-state CAS. |
 | AC-15, AC-49, AC-52, NFR-1, NFR-4 | 100 fault-seeded `TestUpdatePoolRangesFailureAtomicity` trials. Definite pre-commit failures assert the exact previous state; unknown-landed/unknown-dropped and compensation outcomes are reread and assert either exact complete old or exact complete committed state. |
-| AC-16, AC-17, AC-23, AC-25, AC-36, AC-37, NFR-3, NFR-7 (deferred to the provider follow-up) | Provider acceptance tests and 100 state plans/updates assert no replacement and preserve allocation IDs for add/remove/change/rename; child and in-use changes fail at plan/apply. Include the legacy child `prefix_length = 24` rewrite against an equal stored explicit CIDR and a multi-range child create rejected before any carve-out. |
+| AC-16, AC-17, AC-23, AC-25, AC-36, AC-37, NFR-3, NFR-7 (moved to appvia/terraform-provider-ipam#31) | Provider acceptance tests and 100 state plans/updates assert no replacement and preserve allocation IDs for add/remove/change/rename; child and in-use changes fail at plan/apply. Include the legacy child `prefix_length = 24` rewrite against an equal stored explicit CIDR and a multi-range child create rejected before any carve-out. |
 | AC-18, AC-19, AC-24, AC-26, AC-33, AC-46, NFR-2, NFR-5 | `TestRangeFailureCategories` and CLI error-output tests submit each equivalent case through library and CLI and assert the one stable reason among the seven classes. |
 | AC-27..AC-30, AC-34, NFR-6 | `TestMigrateRangesPreservesState`: 100 root/child migration and repeat trials, including death between v3 marker and v4 state. Frozen source recovery, fail-closed marker/pre-v4 reads and exact resume are asserted; IDs, carve-outs and CIDRs remain equal and second run has zero writes. |
-| AC-31, AC-32, AC-37, NFR-7 (deferred to the provider follow-up) | Provider `StateUpgraders` fixtures for flat root and child state; computed flat CIDRs equal named CIDRs and 100 plans contain zero replacements. |
+| AC-31, AC-32, AC-37, NFR-7 (moved to appvia/terraform-provider-ipam#31) | Provider `StateUpgraders` fixtures for flat root and child state; computed flat CIDRs equal named CIDRs and 100 plans contain zero replacements. |
 | AC-35 | `TestRenameRangePreservesUse`: matching CIDR under a different name succeeds in library and CLI and no pool/allocation identity changes. |
 | AC-39, AC-40, AC-41, AC-42, NFR-8 | Barrier `TestRangeUpdateAllocationRace`, `TestRangeUpdateChildRace`, `TestRangeUpdateRootOverlapRace`, `TestSamePoolRangeUpdateRace` and `TestRangeUpdateFencesAbandonedTransaction` across 100 trials each with `withoutPoolLocks`; fault cases cover death before state commit, after commit and during registry activation, plus the interleaving where recovery fences, the stale updater loses, and registry activation restores the source. The final case asserts that no stale state CAS retry occurs under the old operation ID. |
 | AC-43..AC-45 | Codec regression tests prove old decoders reject v3/v4; migrated operations perform zero writes that omit names. |
@@ -222,7 +222,7 @@ The following names are design-time proposals, not executed claims.
 
 Proof in this Requirement retains `make test`, `make lint`, race tests and
 storage contracts. `make testacc`, `make docs` and the provider-to-library E2E
-script belong to the provider follow-up.
+script belong to appvia/terraform-provider-ipam#31.
 
 ## Risks
 
