@@ -306,6 +306,10 @@ func (client *Client) GetAllocation(
 	ctx context.Context,
 	poolID, id string,
 ) (Allocation, error) {
+	if err := validateClient(client); err != nil {
+		return Allocation{}, err
+	}
+
 	if err := validateAllocationLookup(poolID, id); err != nil {
 		return Allocation{}, &OpError{Op: "get allocation", Pool: poolID, ID: id, Err: err}
 	}
@@ -325,6 +329,10 @@ func (client *Client) GetAllocation(
 
 // ListAllocations returns a pool's allocations sorted by ID.
 func (client *Client) ListAllocations(ctx context.Context, poolID string) ([]Allocation, error) {
+	if err := validateClient(client); err != nil {
+		return nil, err
+	}
+
 	if err := validatePoolID(poolID); err != nil {
 		return nil, &OpError{Op: "list allocations", Pool: poolID, Err: err}
 	}
