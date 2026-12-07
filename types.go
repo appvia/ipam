@@ -67,10 +67,25 @@ type ParentRef struct {
 	AllocationID string
 }
 
+// RangeRequest selects either an explicit CIDR or a future allocated prefix
+// length. The two fields are mutually exclusive.
+type RangeRequest struct {
+	CIDR         netip.Prefix
+	PrefixLength int
+}
+
+// NamedRange is one stable, named entry in a pool's range set.
+type NamedRange struct {
+	Name    string
+	Request RangeRequest
+}
+
 // Pool describes one single-family collection of disjoint CIDRs.
 type Pool struct {
-	ID          string
-	Family      int
+	ID     string
+	Family int
+	Ranges []NamedRange
+	// CIDRs is the compatibility view derived from explicit Ranges.
 	CIDRs       []netip.Prefix
 	Parent      *ParentRef
 	Description string

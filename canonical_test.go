@@ -26,7 +26,7 @@ func TestCanonicalPrefix(t *testing.T) {
 		{name: "accepts IPv4 zero prefix", input: "203.0.113.9/0", want: "0.0.0.0/0"},
 		{name: "accepts IPv6 host prefix", input: "2001:db8::1/128", want: "2001:db8::1/128"},
 		{name: "rejects mapped prefix shorter than 96", input: "::ffff:10.0.0.0/95", wantErr: ErrInvalidCIDR},
-		{name: "rejects zoned address", input: "fe80::1%en0/64", wantErr: ErrInvalidCIDR},
+		{name: "AC-3 rejects zoned address", input: "fe80::1%en0/64", wantErr: ErrInvalidCIDR},
 	}
 
 	for _, test := range tests {

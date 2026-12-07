@@ -10,6 +10,16 @@ import (
 	"strings"
 )
 
+// Stable reason categories returned in OpError for named-range operations.
+const (
+	RangeReasonInvalidName            = "invalid_range_name"
+	RangeReasonInvalidRequest         = "invalid_range_request"
+	RangeReasonAddressFamilyMismatch  = "address_family_mismatch"
+	RangeReasonOverlap                = "overlap"
+	RangeReasonInUse                  = "range_in_use"
+	RangeReasonUnsupportedChildUpdate = "unsupported_child_range_update"
+)
+
 var (
 	// ErrNotFound identifies a missing pool or allocation.
 	ErrNotFound = errors.New("ipam: not found")
@@ -88,6 +98,10 @@ func (e *OpError) Unwrap() error {
 	}
 
 	return e.Err
+}
+
+func rangeError(reason string, err error) error {
+	return &OpError{Op: "validate ranges", Reason: reason, Err: err}
 }
 
 // UnsupportedPoolsError reports pools that ListPools skipped because a document
