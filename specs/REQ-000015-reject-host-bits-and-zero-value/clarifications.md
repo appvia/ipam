@@ -53,3 +53,13 @@ The first-draft brief applies the intake stage's assumptions because the existin
 **Answer**: No. Stored-document behavior, including issue #32, remains outside this change.
 
 **Source**: [Requirement 15 intake recommendation](https://github.com/appvia/ipam/issues/15#issuecomment-7374789717).
+
+## Review decisions
+
+### R1 - Supersede stale allocation baseline semantics
+
+**Question**: How should existing BASE-0003 allocation criteria be reconciled with the new caller-input behavior?
+
+**Answered by**: Brief review on [PR 148, review comment R1](https://github.com/appvia/ipam/pull/148#issuecomment-7480063647).
+
+**Answer**: The baseline must be revised rather than treated as a live contradiction. Host-bit explicit CIDRs are rejected at the caller boundary instead of canonicalized and replayed, and a zero-value `AllocationSpec` is invalid while an explicit CIDR, including an explicit full-width CIDR, remains an intentional `/0` representation.

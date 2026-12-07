@@ -42,8 +42,8 @@ IPAM can silently change a caller's allocation request. A request such as `10.0.
 
 ## Assumptions *(mandatory; may be empty)*
 
-- **ASM-1**: A zero-value allocation specification is invalid and an allocation mode must be explicit. A new explicit mode or explicit CIDR must preserve a deliberate way to request the whole address space without making the zero value valid.
-- **ASM-2**: Host-bit CIDRs are rejected before normalization. `Allocate` and CLI entry points return `ErrInvalidCIDR` and name the masked network, for example `10.0.5.0/24`.
+- **ASM-1**: A zero-value allocation specification is invalid and an allocation mode must be explicit. A new explicit mode or explicit CIDR must preserve a deliberate way to request the whole address space without making the zero value valid. This replaces the BASE-0003 baseline that treated a zero prefix length as an omitted-selector `/0` request.
+- **ASM-2**: Host-bit CIDRs are rejected before normalization. `Allocate` and CLI entry points return `ErrInvalidCIDR` and name the masked network, for example `10.0.5.0/24`. This replaces the BASE-0003 behavior that considered masked and unmasked explicit CIDRs equivalent.
 - **ASM-3**: The CLI uses the library allocation validation rather than maintaining a separate permissive path, then translates the library error into a failing command diagnostic.
 - **ASM-4**: The breaking change is documented in `CHANGELOG.md` and release guidance identifies the caller and provider migration: update callers that depended on masking or zero-value allocation behavior.
 - **ASM-5**: Stored-document behavior remains outside this change, so document reads continue existing behavior while the API-boundary validation is implemented only for caller-supplied allocation requests.
