@@ -56,52 +56,45 @@ func canonicalPool(pool Pool) (Pool, error) {
 		return Pool{}, err
 	}
 
-	if len(pool.CIDRs) == 0 {
-		return Pool{}, fmt.Errorf("pool %q has no CIDRs: %w", pool.ID, ErrInvalidCIDR)
-	}
-
 	canonical := pool
-
-	canonical.CIDRs = make([]netip.Prefix, len(pool.CIDRs))
-	for index, prefix := range pool.CIDRs {
-		parsed, err := canonicalNetPrefix(prefix)
+	if pool.Ranges != nil {
+		ranges, err := canonicalNamedRanges(pool.Ranges, pool.Family)
 		if err != nil {
-			return Pool{}, fmt.Errorf("pool %q CIDR %d: %w", pool.ID, index, err)
+			return Pool{}, fmt.Errorf("pool %q ranges: %w", pool.ID, err)
 		}
 
-		canonical.CIDRs[index] = parsed
+		canonical.Ranges = ranges
+		canonical.CIDRs = namedRangeCIDRs(ranges)
+	} else {
+		if len(pool.CIDRs) == 0 {
+			return Pool{}, fmt.Errorf("pool %q has no CIDRs: %w", pool.ID, ErrInvalidCIDR)
+		}
+
+		cidrs, err := canonicalCIDRSet(pool.CIDRs, pool.Family)
+		if err != nil {
+			return Pool{}, fmt.Errorf("pool %q CIDRs: %w", pool.ID, err)
+		}
+
+		canonical.CIDRs = cidrs
+
+		canonical.Ranges = make([]NamedRange, len(cidrs))
+		for index, cidr := range cidrs {
+			name, err := DefaultRangeName(cidr)
+			if err != nil {
+				return Pool{}, fmt.Errorf("pool %q default range name for %q: %w", pool.ID, cidr, err)
+			}
+
+			canonical.Ranges[index] = NamedRange{
+				Name: name, Request: RangeRequest{CIDR: cidr},
+			}
+		}
+
+		slices.SortFunc(canonical.Ranges, func(left, right NamedRange) int {
+			return strings.Compare(left.Name, right.Name)
+		})
 	}
 
-	family := prefixFamily(canonical.CIDRs[0])
-	if pool.Family != 0 && pool.Family != family {
-		return Pool{}, fmt.Errorf("pool %q family %d does not match CIDRs: %w", pool.ID, pool.Family, ErrInvalidCIDR)
-	}
-
-	canonical.Family = family
-
-	slices.SortFunc(canonical.CIDRs, func(left, right netip.Prefix) int {
-		if comparison := left.Addr().Compare(right.Addr()); comparison != 0 {
-			return comparison
-		}
-
-		return left.Bits() - right.Bits()
-	})
-
-	for index, prefix := range canonical.CIDRs {
-		if prefixFamily(prefix) != family {
-			return Pool{}, fmt.Errorf("pool %q contains mixed address families: %w", pool.ID, ErrInvalidCIDR)
-		}
-
-		if index > 0 && canonical.CIDRs[index-1].Contains(prefix.Addr()) {
-			return Pool{}, fmt.Errorf(
-				"pool %q CIDRs %q and %q overlap: %w",
-				pool.ID,
-				canonical.CIDRs[index-1],
-				prefix,
-				ErrInvalidCIDR,
-			)
-		}
-	}
+	canonical.Family = prefixFamily(canonical.CIDRs[0])
 
 	if pool.Parent != nil {
 		if err := validatePoolID(pool.Parent.PoolID); err != nil {
@@ -118,6 +111,79 @@ func canonicalPool(pool Pool) (Pool, error) {
 	}
 
 	canonical.Labels = cloneLabels(pool.Labels)
+
+	return canonical, nil
+}
+
+// DefaultRangeName derives the stable name for a canonical CIDR. It is based
+// only on the CIDR address bytes and prefix length.
+func DefaultRangeName(cidr netip.Prefix) (string, error) {
+	canonical, err := canonicalNetPrefix(cidr)
+	if err != nil {
+		return "", fmt.Errorf("default range name: %w", err)
+	}
+
+	if canonical.Addr().Is4() {
+		address := canonical.Addr().As4()
+
+		return fmt.Sprintf("cidr-v4-%x-%02x", address, canonical.Bits()), nil
+	}
+
+	address := canonical.Addr().As16()
+
+	return fmt.Sprintf("cidr-v6-%x-%02x", address, canonical.Bits()), nil
+}
+
+func canonicalCIDRSet(prefixes []netip.Prefix, expectedFamily int) ([]netip.Prefix, error) {
+	canonical := make([]netip.Prefix, len(prefixes))
+	for index, prefix := range prefixes {
+		parsed, err := canonicalNetPrefix(prefix)
+		if err != nil {
+			return nil, rangeError(RangeReasonInvalidRequest, err)
+		}
+
+		if expectedFamily != 0 && prefixFamily(parsed) != expectedFamily {
+			return nil, rangeError(
+				RangeReasonAddressFamilyMismatch,
+				fmt.Errorf("prefix %q does not match family %d: %w", parsed, expectedFamily, ErrInvalidCIDR),
+			)
+		}
+
+		canonical[index] = parsed
+	}
+
+	return validateCanonicalCIDRSet(canonical, expectedFamily)
+}
+
+func validateCanonicalCIDRSet(canonical []netip.Prefix, expectedFamily int) ([]netip.Prefix, error) {
+	family := expectedFamily
+	if family == 0 && len(canonical) != 0 {
+		family = prefixFamily(canonical[0])
+	}
+
+	slices.SortFunc(canonical, func(left, right netip.Prefix) int {
+		if comparison := left.Addr().Compare(right.Addr()); comparison != 0 {
+			return comparison
+		}
+
+		return left.Bits() - right.Bits()
+	})
+
+	for index, prefix := range canonical {
+		if family != 0 && prefixFamily(prefix) != family {
+			return nil, rangeError(
+				RangeReasonAddressFamilyMismatch,
+				fmt.Errorf("prefix %q does not match family %d: %w", prefix, family, ErrInvalidCIDR),
+			)
+		}
+
+		if index != 0 && canonical[index-1].Overlaps(prefix) {
+			return nil, rangeError(
+				RangeReasonOverlap,
+				fmt.Errorf("prefixes %q and %q overlap: %w", canonical[index-1], prefix, ErrInvalidCIDR),
+			)
+		}
+	}
 
 	return canonical, nil
 }

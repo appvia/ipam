@@ -1477,6 +1477,7 @@ func idFromKey(key, prefix string) (string, bool) {
 }
 
 func clonePool(pool Pool) Pool {
+	pool.Ranges = append([]NamedRange(nil), pool.Ranges...)
 	pool.CIDRs = append([]netip.Prefix(nil), pool.CIDRs...)
 
 	pool.Labels = cloneLabels(pool.Labels)
@@ -1491,6 +1492,7 @@ func clonePool(pool Pool) Pool {
 func poolsEqual(left, right Pool) bool {
 	return left.ID == right.ID &&
 		left.Family == right.Family &&
+		slices.Equal(left.Ranges, right.Ranges) &&
 		slices.Equal(left.CIDRs, right.CIDRs) &&
 		parentEqual(left.Parent, right.Parent) &&
 		left.Description == right.Description &&
