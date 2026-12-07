@@ -4,6 +4,7 @@
 package ipam
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
@@ -33,6 +34,45 @@ func encodePoolDocument(stored poolDocument) ([]byte, error) {
 			PoolID:       pool.Parent.PoolID,
 			AllocationID: pool.Parent.AllocationID,
 		}
+	}
+
+	if stored.SchemaVersion == document.SchemaVersionV3 {
+		migrationCIDRs := make([]string, len(stored.MigrationCIDRs))
+		for index, prefix := range stored.MigrationCIDRs {
+			canonical, canonicalErr := canonicalNetPrefix(prefix)
+			if canonicalErr != nil || canonical != prefix {
+				return nil, fmt.Errorf("encode pool document migration CIDR: %w", ErrInvalidCIDR)
+			}
+
+			migrationCIDRs[index] = canonical.String()
+		}
+
+		if len(migrationCIDRs) == 0 {
+			return nil, fmt.Errorf("encode pool document migration CIDRs: %w", ErrInvalidArgument)
+		}
+
+		data, encodeErr := document.EncodePoolV3(document.Pool{
+			SchemaVersion:  document.SchemaVersionV3,
+			Kind:           "pool",
+			PoolID:         pool.ID,
+			Incarnation:    stored.Incarnation,
+			Family:         pool.Family,
+			Parent:         parent,
+			Description:    pool.Description,
+			Labels:         cloneLabels(pool.Labels),
+			Strategy:       string(pool.Policy.Strategy),
+			MigrationCIDRs: migrationCIDRs,
+		})
+		if encodeErr != nil {
+			return nil, mapDocumentError("encode pool document", encodeErr)
+		}
+
+		return data, nil
+	}
+
+	if stored.SchemaVersion != 0 && stored.SchemaVersion != document.SchemaVersionV1 &&
+		stored.SchemaVersion != document.SchemaVersionV2 {
+		return nil, fmt.Errorf("encode pool document schema_version %d: %w", stored.SchemaVersion, ErrUnsupportedSchema)
 	}
 
 	// The pool document is v1 exactly when the strategy is lowest, so pools
@@ -69,11 +109,34 @@ func encodePoolDocument(stored poolDocument) ([]byte, error) {
 func decodePoolDocument(data []byte, expectedPoolID string) (poolDocument, error) {
 	stored, err := document.DecodePool(data, expectedPoolID)
 	if err != nil {
-		return poolDocument{}, mapDocumentError("decode pool document", err)
+		if !errors.Is(err, document.ErrUnsupportedSchema) {
+			return poolDocument{}, mapDocumentError("decode pool document", err)
+		}
+
+		var header struct {
+			SchemaVersion *int `json:"schema_version"`
+		}
+		if jsonErr := json.Unmarshal(data, &header); jsonErr != nil {
+			return poolDocument{}, mapDocumentError("decode pool document", err)
+		}
+
+		if header.SchemaVersion == nil || *header.SchemaVersion != document.SchemaVersionV3 {
+			return poolDocument{}, mapDocumentError("decode pool document", err)
+		}
+
+		stored, err = document.DecodePoolV3(data, expectedPoolID)
+		if err != nil {
+			return poolDocument{}, mapDocumentError("decode pool document", err)
+		}
 	}
 
-	cidrs := make([]netip.Prefix, 0, len(stored.CIDRs))
-	for _, raw := range stored.CIDRs {
+	rawCIDRs := stored.CIDRs
+	if stored.SchemaVersion == document.SchemaVersionV3 {
+		rawCIDRs = stored.MigrationCIDRs
+	}
+
+	cidrs := make([]netip.Prefix, 0, len(rawCIDRs))
+	for _, raw := range rawCIDRs {
 		prefix, parseErr := canonicalPrefix(raw)
 		if parseErr != nil {
 			return poolDocument{}, fmt.Errorf("decode pool document CIDR: %w", parseErr)
@@ -105,6 +168,13 @@ func decodePoolDocument(data []byte, expectedPoolID string) (poolDocument, error
 		}
 	}
 
+	if stored.SchemaVersion == document.SchemaVersionV3 && pool.Parent != nil && len(cidrs) != 1 {
+		return poolDocument{}, fmt.Errorf(
+			"decode migrated child pool with %d migration CIDRs: %w",
+			len(cidrs), ErrInvalidArgument,
+		)
+	}
+
 	canonical, err := canonicalPool(pool)
 	if err != nil {
 		return poolDocument{}, fmt.Errorf("decode pool document: %w", err)
@@ -114,9 +184,16 @@ func decodePoolDocument(data []byte, expectedPoolID string) (poolDocument, error
 		return poolDocument{}, fmt.Errorf("decode pool document incarnation: %w", ErrInvalidArgument)
 	}
 
+	if stored.SchemaVersion == document.SchemaVersionV3 {
+		canonical.Ranges = nil
+		canonical.CIDRs = nil
+	}
+
 	return poolDocument{
-		Pool:        canonical,
-		Incarnation: stored.Incarnation,
+		Pool:           canonical,
+		Incarnation:    stored.Incarnation,
+		SchemaVersion:  stored.SchemaVersion,
+		MigrationCIDRs: cidrs,
 	}, nil
 }
 
@@ -183,6 +260,10 @@ func encodeReservationsDocument(stored reservationsDocument) ([]byte, error) {
 }
 
 func encodeAllocationsDocument(stored reservationsDocument) ([]byte, error) {
+	if stored.SchemaVersion == document.SchemaVersionV4 || stored.Ranges != nil {
+		return encodeAllocationsV4Document(stored)
+	}
+
 	legacy, err := encodeReservationsDocument(stored)
 	if err != nil {
 		return nil, err
@@ -226,10 +307,31 @@ func decodeReservationsDocument(data []byte, expectedPoolID string) (reservation
 func decodeAllocationsDocument(data []byte, expectedPoolID string) (reservationsDocument, error) {
 	wire, err := document.DecodeAllocations(data, expectedPoolID)
 	if err != nil {
-		return reservationsDocument{}, mapDocumentError("decode allocations document", err)
+		if !errors.Is(err, document.ErrUnsupportedSchema) {
+			return reservationsDocument{}, mapDocumentError("decode allocations document", err)
+		}
+
+		wire, err = document.DecodeAllocationsV4(data, expectedPoolID)
+		if err != nil {
+			return reservationsDocument{}, mapDocumentError("decode allocations document", err)
+		}
 	}
 
-	return decodeAllocationDocumentState(document.Reservations(wire), "decode allocations document")
+	ranges, err := namedRangesFromDocument(wire.Ranges)
+	if err != nil {
+		return reservationsDocument{}, fmt.Errorf("decode allocations document ranges: %w", err)
+	}
+
+	state, err := decodeAllocationDocumentState(document.Reservations(wire), "decode allocations document")
+	if err != nil {
+		return reservationsDocument{}, err
+	}
+
+	state.SchemaVersion = wire.SchemaVersion
+	state.Ranges = ranges
+	state.RangeRevision = wire.RangeRevision
+
+	return state, nil
 }
 
 func encodeAllocationStateDocument(stored reservationsDocument, migrated bool) ([]byte, error) {
@@ -293,11 +395,12 @@ func decodeAllocationDocumentState(
 	}
 
 	return reservationsDocument{
-		PoolID:      stored.PoolID,
-		Incarnation: stored.Incarnation,
-		Allocations: allocations,
-		Cooldown:    cooldown,
-		Released:    released,
+		PoolID:        stored.PoolID,
+		Incarnation:   stored.Incarnation,
+		SchemaVersion: stored.SchemaVersion,
+		Allocations:   allocations,
+		Cooldown:      cooldown,
+		Released:      released,
 	}, nil
 }
 

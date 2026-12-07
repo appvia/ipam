@@ -114,14 +114,21 @@ type Allocation struct {
 
 type poolDocument struct {
 	Pool
-	Incarnation string
+	Incarnation   string
+	SchemaVersion int
+	// MigrationCIDRs is frozen migration evidence on a v3 marker, never the
+	// authoritative public range view.
+	MigrationCIDRs []netip.Prefix
 }
 
 type reservationsDocument struct {
-	PoolID      string
-	Incarnation string
-	Allocations map[string]Allocation
-	Cooldown    Cooldown
+	PoolID        string
+	Incarnation   string
+	SchemaVersion int
+	Ranges        []NamedRange
+	RangeRevision string
+	Allocations   map[string]Allocation
+	Cooldown      Cooldown
 	// Released maps released CIDRs to the expiry of their cooldown.
 	Released map[netip.Prefix]time.Time
 }

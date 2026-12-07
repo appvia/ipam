@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/appvia/ipam/internal/document"
 	"github.com/appvia/ipam/storage"
 )
 
@@ -661,6 +662,27 @@ func (client *Client) readPoolDocuments(ctx context.Context, poolID string) (poo
 		documents.reservations = &reservations
 		documents.reservationsVersion = legacyVersion
 		documents.reservationsKey = reservationsKey(poolID)
+	}
+
+	if documents.pool != nil && documents.pool.SchemaVersion == document.SchemaVersionV3 {
+		if documents.reservations == nil {
+			return poolDocuments{}, &OpError{
+				Op: "read pool", Pool: poolID, Reason: "range_migration_unresolved",
+				Err: fmt.Errorf("pool schema v3 has no authoritative range state: %w", ErrConflict),
+			}
+		}
+
+		pool, assembleErr := assembleMigratedPool(*documents.pool, *documents.reservations)
+		if assembleErr != nil {
+			return poolDocuments{}, assembleErr
+		}
+
+		documents.pool = &pool
+	} else if documents.reservations != nil &&
+		documents.reservations.SchemaVersion == document.SchemaVersionV4 {
+		return poolDocuments{}, fmt.Errorf(
+			"allocation state schema v4 has no matching pool schema v3: %w", ErrInvalidArgument,
+		)
 	}
 
 	return documents, nil

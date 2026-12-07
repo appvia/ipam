@@ -136,7 +136,7 @@ func TestPoolListWarnsAboutUnsupportedPools(t *testing.T) {
 	h.ok("pool", "create", "good", "--cidr", "10.0.0.0/24")
 	h.ok("pool", "create", "other", "--cidr", "10.1.0.0/24")
 
-	if _, err := store.CreateIfAbsent(ctx, "pools/future.json", []byte(`{"schema_version":3,"kind":"pool","pool_id":"future"}`)); err != nil {
+	if _, err := store.CreateIfAbsent(ctx, "pools/future.json", []byte(`{"schema_version":99,"kind":"pool","pool_id":"future"}`)); err != nil {
 		t.Fatal(err)
 	}
 
