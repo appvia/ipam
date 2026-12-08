@@ -37,7 +37,7 @@ These criteria assume a usable pool, valid caller inputs, and a live context unl
   - Evidence: `internal/alloc/alloc_test.go` `TestNext/allocates IPv6 including a 64 from a 48` (internal selection result); `internal/alloc/explicit_test.go` `TestExplicit/accepts IPv6 in a matching parent` (internal acceptance check only); UNTESTED (client-level success and returned IPv6 CIDRs in `allocation.go` `Allocate` and `allocateAttempt`)
 - **AC-4**: **Given** sufficient space and an ID generator producing distinct valid IDs, **When** concurrent callers omit the allocation ID, **Then** each successful call returns a distinct ID and a distinct non-overlapping CIDR.
   - Evidence: `client_test.go` `TestAllocateConcurrentGeneratedIDs`
-- **AC-5**: **Given** an allocation created with a supplied ID, **When** callers repeat the same canonical request with that ID in the same pool, including concurrently or with equivalent masked and unmasked explicit CIDRs, **Then** the calls succeed with the existing CIDR rather than creating another allocation.
+- **AC-5**: **Given** an allocation created with a supplied ID, **When** callers repeat the same canonical request with that ID in the same pool, including concurrently or with an explicit CIDR containing no host bits, **Then** the calls succeed with the existing CIDR rather than creating another allocation. (deprecated by REQ-000015 ASM-2: masked and unmasked explicit CIDRs are no longer equivalent because host-bit CIDRs are rejected at the caller boundary)
   - Evidence: `client_test.go` `TestAllocateSameIDConvergesAndReuseConflicts`; `client_test.go` `TestAllocateExplicitCanonicalizesBeforeIdempotency`
 - **AC-6**: **Given** an existing allocation ID in a pool, **When** a caller reuses that ID for a different request, such as a different prefix length, **Then** allocation fails; see BASE-0006 error-contract AC-23 for the reason string and sentinel identity.
   - Evidence: `client_test.go` `TestAllocateSameIDConvergesAndReuseConflicts`
@@ -60,7 +60,7 @@ These criteria assume a usable pool, valid caller inputs, and a live context unl
 
 - **AC-14**: **Given** a valid explicit CIDR and a nonzero `PrefixLength` in the same allocation specification, **When** the caller allocates, **Then** the call fails with `ErrInvalidArgument` because the selectors are mutually exclusive.
   - Evidence: UNTESTED (behaviour in `allocation.go` `canonicalAllocationRequest`)
-- **AC-15**: **Given** a pool containing an available `/0` and no cooldown restriction, **When** a caller supplies neither a valid explicit CIDR nor a nonzero prefix length, **Then** the zero-valued prefix length is treated as a request for `/0`, rather than as an omitted-selector error.
+- **AC-15**: **Given** a pool containing an available `/0` and no cooldown restriction, **When** a caller supplies neither a valid explicit CIDR nor a nonzero prefix length, **Then** the zero-valued prefix length is treated as a request for `/0`, rather than as an omitted-selector error. (deprecated by REQ-000015 ASM-1: a zero-value `AllocationSpec` is invalid; deliberate full-width allocation requires an explicit selector)
   - Evidence: UNTESTED (behaviour in `allocation.go` `canonicalAllocationRequest` and `internal/alloc/alloc.go` `Select`)
 - **AC-16**: **Given** an available host-sized IPv4 or IPv6 pool CIDR, **When** a caller requests a `/32` or `/128` respectively, **Then** the host-sized CIDR can be allocated.
   - Evidence: `internal/alloc/alloc_test.go` `TestNext/supports zero and host-length boundaries`
@@ -103,7 +103,7 @@ Address-width boundaries are functional criteria above. Retry, cancellation, and
 
 ## Key entities *(include if the feature involves data)*
 
-- **AllocationSpec**: Caller input with an optional allocation ID, either a prefix length or an explicit CIDR, a description, and labels. A zero prefix length is an actual `/0` request when no explicit CIDR is supplied.
+- **AllocationSpec**: Caller input with an optional allocation ID, either a prefix length or an explicit CIDR, a description, and labels. A zero-value specification is invalid under REQ-000015; an intentional `/0` request requires an explicit selector. (The former statement that a zero prefix length is an actual `/0` request is deprecated by REQ-000015 ASM-1.)
 - **Request**: The recorded network request. `RequestNext` records a prefix length; `RequestExplicit` records the canonical explicit CIDR. Request equality, rather than metadata equality, determines idempotency for an existing allocation ID.
 - **Allocation**: One assigned CIDR, identified within a pool by its ID, with its pool ID, original request, description, labels, and creation time.
 - **Carve-out**: See BASE-0007 document-format Key entities for the shared definition. Creation and ownership belong to BASE-0001 pool-lifecycle; the allocation APIs expose it for inspection and guarded recovery.
