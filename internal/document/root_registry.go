@@ -43,11 +43,24 @@ func EncodeRootPoolRegistry(registry RootPoolRegistry) ([]byte, error) {
 	})
 
 	for index := range registry.Roots {
-		registry.Roots[index].CIDRs = slices.Clone(registry.Roots[index].CIDRs)
-		slices.SortFunc(registry.Roots[index].CIDRs, compareCIDRs)
+		entry := &registry.Roots[index]
+		entry.CIDRs = sortedCIDRs(entry.CIDRs)
+		entry.SourceCIDRs = sortedCIDRs(entry.SourceCIDRs)
+		entry.DestinationCIDRs = sortedCIDRs(entry.DestinationCIDRs)
 	}
 
 	return encode(registry)
+}
+
+func sortedCIDRs(cidrs []string) []string {
+	if cidrs == nil {
+		return nil
+	}
+
+	result := slices.Clone(cidrs)
+	slices.SortFunc(result, compareCIDRs)
+
+	return result
 }
 
 // DecodeRootPoolRegistry strictly parses one supported root pool registry.

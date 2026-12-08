@@ -268,8 +268,18 @@ func rootPoolEntriesOverlap(left, right rootPoolRegistryEntry) bool {
 		return false
 	}
 
-	for _, leftCIDR := range left.CIDRs {
-		for _, rightCIDR := range right.CIDRs {
+	leftCIDRs := left.CIDRs
+	if left.State == rootPoolStateUpdating {
+		leftCIDRs = append(slices.Clone(left.SourceCIDRs), left.DestinationCIDRs...)
+	}
+
+	rightCIDRs := right.CIDRs
+	if right.State == rootPoolStateUpdating {
+		rightCIDRs = append(slices.Clone(right.SourceCIDRs), right.DestinationCIDRs...)
+	}
+
+	for _, leftCIDR := range leftCIDRs {
+		for _, rightCIDR := range rightCIDRs {
 			if rootCIDRsOverlap(leftCIDR, rightCIDR) {
 				return true
 			}

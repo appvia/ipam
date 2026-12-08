@@ -113,9 +113,12 @@ type RootPoolRegistry struct {
 
 // RootPoolRegistryEntry records one root pool's lifecycle ownership claim.
 type RootPoolRegistryEntry struct {
-	PoolID      string   `json:"pool_id"`
-	Incarnation string   `json:"incarnation"`
-	Family      int      `json:"family"`
-	CIDRs       []string `json:"cidrs"`
-	State       string   `json:"state"`
+	PoolID           string   `json:"pool_id"`
+	Incarnation      string   `json:"incarnation"`
+	Family           int      `json:"family"`
+	CIDRs            []string `json:"cidrs"`
+	State            string   `json:"state"`
+	UpdateID         string   `json:"update_id,omitempty"`
+	SourceCIDRs      []string `json:"source_cidrs,omitempty"`
+	DestinationCIDRs []string `json:"destination_cidrs,omitempty"`
 }

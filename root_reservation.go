@@ -13,6 +13,10 @@ import (
 var errRootPoolReservationPending = errors.New("root pool reservation is pending")
 
 func (client *Client) reserveRootPoolRange(ctx context.Context, proposed poolDocument) error {
+	if err := client.recoverRootPoolRangeUpdates(ctx); err != nil {
+		return err
+	}
+
 	entry := rootPoolRegistryEntry{
 		PoolID:      proposed.ID,
 		Incarnation: proposed.Incarnation,
