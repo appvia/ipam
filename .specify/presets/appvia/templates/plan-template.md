@@ -26,9 +26,11 @@
 
 ## Constitution check
 
-<!-- Gate: must pass before G3. Name each principle and how this design meets it. -->
+<!-- Gate: must pass before G3. Name each principle and how this design meets it.
+     List every exception in the last column: G3 approves exactly the exceptions
+     listed here, and the build relies on this column. -->
 
-| Principle | How the design complies | Exception (needs approver sign-off) |
+| Principle | How the design complies | Exception (approved at G3 when listed here) |
 | --- | --- | --- |
 | I. Security baseline | | |
 | II. Test standards | | |
