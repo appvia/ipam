@@ -41,8 +41,8 @@ func TestListPoolsSkipsUnsupportedSchemaPools(t *testing.T) {
 	assertNoError(t, err)
 	mustCreatePool(t, client, "p2", "10.2.0.0/16")
 	mustCreatePool(t, client, "p3", "10.3.0.0/16")
-	rewriteSchemaVersion(t, base, poolKey("p3"), "3")
-	rewriteSchemaVersion(t, base, reservationsKey("p3"), "3")
+	rewriteSchemaVersion(t, base, poolKey("p3"), "99")
+	rewriteSchemaVersion(t, base, reservationsKey("p3"), "99")
 
 	pools, err := client.ListPools(t.Context())
 

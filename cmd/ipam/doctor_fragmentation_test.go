@@ -196,7 +196,7 @@ func TestDoctorFragmentationUnsupportedSchemaWarns(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	changed := regexp.MustCompile(`"schema_version":\s*\d+`).ReplaceAll(data, []byte(`"schema_version": 4`))
+	changed := regexp.MustCompile(`"schema_version":\s*\d+`).ReplaceAll(data, []byte(`"schema_version": 5`))
 	if string(changed) == string(data) {
 		t.Fatalf("no schema_version in %s", data)
 	}

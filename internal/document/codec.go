@@ -35,6 +35,10 @@ type allocationsV3 struct {
 
 // EncodePool serializes one pool document, v1 or v2 by SchemaVersion, with stable indentation.
 func EncodePool(pool Pool) ([]byte, error) {
+	if pool.SchemaVersion != SchemaVersionV1 && pool.SchemaVersion != SchemaVersionV2 {
+		return nil, fmt.Errorf("schema_version %d: %w", pool.SchemaVersion, ErrUnsupportedSchema)
+	}
+
 	if err := validateEnvelope(pool.SchemaVersion, pool.Kind, pool.PoolID, poolKind, pool.PoolID); err != nil {
 		return nil, err
 	}
@@ -58,9 +62,19 @@ func EncodePool(pool Pool) ([]byte, error) {
 
 // DecodePool parses one v1 or v2 pool document and checks its storage key.
 func DecodePool(data []byte, expectedPoolID string) (Pool, error) {
+	var header envelope
+	if err := json.Unmarshal(data, &header); err == nil && header.SchemaVersion != nil &&
+		(*header.SchemaVersion != SchemaVersionV1 && *header.SchemaVersion != SchemaVersionV2) {
+		return Pool{}, fmt.Errorf("schema_version %d: %w", *header.SchemaVersion, ErrUnsupportedSchema)
+	}
+
 	version, keys, err := decodeEnvelope(data, expectedPoolID, poolKind)
 	if err != nil {
 		return Pool{}, err
+	}
+
+	if version != SchemaVersionV1 && version != SchemaVersionV2 {
+		return Pool{}, fmt.Errorf("schema_version %d: %w", version, ErrUnsupportedSchema)
 	}
 
 	var pool Pool
@@ -206,6 +220,12 @@ func EncodeAllocations(allocations Allocations) ([]byte, error) {
 
 // DecodeAllocations parses one version 3 allocations document and checks its storage key.
 func DecodeAllocations(data []byte, expectedPoolID string) (Allocations, error) {
+	var header envelope
+	if err := json.Unmarshal(data, &header); err == nil && header.SchemaVersion != nil &&
+		*header.SchemaVersion != SchemaVersionV3 {
+		return Allocations{}, fmt.Errorf("schema_version %d: %w", *header.SchemaVersion, ErrUnsupportedSchema)
+	}
+
 	version, _, err := decodeEnvelope(data, expectedPoolID, allocationsKind)
 	if err != nil {
 		return Allocations{}, err
@@ -272,8 +292,12 @@ func rejectKeys(version int, keys map[string]json.RawMessage, names ...string) e
 
 func validateEnvelope(schemaVersion int, kind, poolID, expectedKind, expectedPoolID string) error {
 	validVersion := schemaVersion == SchemaVersionV1 || schemaVersion == SchemaVersionV2
+	if expectedKind == poolKind {
+		validVersion = validVersion || schemaVersion == SchemaVersionV3
+	}
+
 	if expectedKind == allocationsKind {
-		validVersion = schemaVersion == SchemaVersionV3
+		validVersion = schemaVersion == SchemaVersionV3 || schemaVersion == SchemaVersionV4
 	}
 
 	if !validVersion {

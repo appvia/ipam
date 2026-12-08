@@ -1,0 +1,16 @@
+{
+  "schema_version": 3,
+  "kind": "pool",
+  "pool_id": "prod-main",
+  "incarnation": "0123456789abcdef0123456789abcdef",
+  "family": 4,
+  "parent": null,
+  "description": "production",
+  "labels": {
+    "team": "platform"
+  },
+  "strategy": "best-fit",
+  "migration_cidrs": [
+    "10.0.0.0/16"
+  ]
+}

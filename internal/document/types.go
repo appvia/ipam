@@ -13,6 +13,8 @@ const (
 	SchemaVersionV2 = 2
 	// SchemaVersionV3 moves allocation state to the allocations key and kind.
 	SchemaVersionV3 = 3
+	// SchemaVersionV4 adds authoritative named ranges and their revision fence.
+	SchemaVersionV4 = 4
 
 	poolKind         = "pool"
 	reservationsKind = "reservations"
@@ -41,7 +43,8 @@ type Pool struct {
 	Description   string            `json:"description"`
 	Labels        map[string]string `json:"labels"`
 	// Strategy is the v2 placement strategy name; it is not validated here.
-	Strategy string `json:"-"`
+	Strategy       string   `json:"-"`
+	MigrationCIDRs []string `json:"-"`
 }
 
 // Request is the v1 stored allocation request.
@@ -77,6 +80,8 @@ type Reservations struct {
 	Allocations   map[string]Allocation `json:"allocations"`
 	Cooldown      *Cooldown             `json:"-"`
 	Released      map[string]string     `json:"-"`
+	Ranges        map[string]Range      `json:"-"`
+	RangeRevision string                `json:"-"`
 }
 
 // Allocations is the version 3 allocation-state document. Its data fields are
@@ -89,6 +94,13 @@ type Allocations struct {
 	Allocations   map[string]Allocation `json:"allocations"`
 	Cooldown      *Cooldown             `json:"-"`
 	Released      map[string]string     `json:"-"`
+	Ranges        map[string]Range      `json:"-"`
+	RangeRevision string                `json:"-"`
+}
+
+// Range is one authoritative, explicit named range entry.
+type Range struct {
+	CIDR string `json:"cidr"`
 }
 
 // RootPoolRegistry is the version 1 root pool ownership registry.

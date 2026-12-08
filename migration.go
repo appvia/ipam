@@ -303,6 +303,10 @@ func (client *Client) confirmAllocationMigration(
 }
 
 func allocationDocumentsEqual(left, right reservationsDocument) bool {
+	left.SchemaVersion, right.SchemaVersion = 0, 0
+	left.Ranges, right.Ranges = nil, nil
+	left.RangeRevision, right.RangeRevision = "", ""
+
 	return reflect.DeepEqual(left, right)
 }
 
