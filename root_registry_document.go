@@ -16,15 +16,21 @@ import (
 const rootPoolRegistryKey = poolsPrefix + ".root-registry.json"
 
 type rootPoolState string
+type rootPoolRangeMigration string
 
 const (
 	rootPoolStatePending  rootPoolState = "pending"
 	rootPoolStateActive   rootPoolState = "active"
 	rootPoolStateDeleting rootPoolState = "deleting"
+
+	rootPoolRangeMigrationInProgress rootPoolRangeMigration = "in_progress"
+	rootPoolRangeMigrationComplete   rootPoolRangeMigration = "complete"
 )
 
 type rootPoolRegistry struct {
-	Roots []rootPoolRegistryEntry
+	SchemaVersion  int
+	RangeMigration rootPoolRangeMigration
+	Roots          []rootPoolRegistryEntry
 }
 
 type rootPoolRegistryEntry struct {
@@ -57,10 +63,16 @@ func encodeRootPoolRegistry(registry rootPoolRegistry) ([]byte, error) {
 		}
 	}
 
+	schemaVersion := canonical.SchemaVersion
+	if schemaVersion == 0 {
+		schemaVersion = document.SchemaVersionV1
+	}
+
 	data, err := document.EncodeRootPoolRegistry(document.RootPoolRegistry{
-		SchemaVersion: document.SchemaVersionV1,
-		Kind:          document.RootPoolRegistryKind,
-		Roots:         roots,
+		SchemaVersion:  schemaVersion,
+		Kind:           document.RootPoolRegistryKind,
+		Roots:          roots,
+		RangeMigration: string(canonical.RangeMigration),
 	})
 	if err != nil {
 		return nil, mapRootRegistryDocumentError("encode root pool registry", err)
@@ -75,7 +87,11 @@ func decodeRootPoolRegistry(data []byte) (rootPoolRegistry, error) {
 		return rootPoolRegistry{}, mapRootRegistryDocumentError("decode root pool registry", err)
 	}
 
-	registry := rootPoolRegistry{Roots: make([]rootPoolRegistryEntry, len(wire.Roots))}
+	registry := rootPoolRegistry{
+		SchemaVersion:  wire.SchemaVersion,
+		RangeMigration: rootPoolRangeMigration(wire.RangeMigration),
+		Roots:          make([]rootPoolRegistryEntry, len(wire.Roots)),
+	}
 
 	for index, stored := range wire.Roots {
 		cidrs := make([]netip.Prefix, len(stored.CIDRs))
@@ -115,7 +131,38 @@ func decodeRootPoolRegistry(data []byte) (rootPoolRegistry, error) {
 }
 
 func canonicalRootPoolRegistry(registry rootPoolRegistry) (rootPoolRegistry, error) {
-	canonical := rootPoolRegistry{Roots: make([]rootPoolRegistryEntry, len(registry.Roots))}
+	schemaVersion := registry.SchemaVersion
+	if schemaVersion == 0 {
+		schemaVersion = document.SchemaVersionV1
+	}
+
+	switch schemaVersion {
+	case document.SchemaVersionV1:
+		if registry.RangeMigration != "" {
+			return rootPoolRegistry{}, fmt.Errorf(
+				"root registry schema v1 cannot declare range migration: %w", ErrInvalidArgument,
+			)
+		}
+	case document.SchemaVersionV2:
+		if registry.RangeMigration != rootPoolRangeMigrationInProgress &&
+			registry.RangeMigration != rootPoolRangeMigrationComplete {
+			return rootPoolRegistry{}, fmt.Errorf(
+				"root registry schema v2 range migration %q: %w",
+				registry.RangeMigration,
+				ErrInvalidArgument,
+			)
+		}
+	default:
+		return rootPoolRegistry{}, fmt.Errorf(
+			"root registry schema_version %d: %w", schemaVersion, ErrUnsupportedSchema,
+		)
+	}
+
+	canonical := rootPoolRegistry{
+		SchemaVersion:  schemaVersion,
+		RangeMigration: registry.RangeMigration,
+		Roots:          make([]rootPoolRegistryEntry, len(registry.Roots)),
+	}
 	seenPoolIDs := make(map[string]struct{}, len(registry.Roots))
 
 	for index, entry := range registry.Roots {
@@ -185,6 +232,10 @@ func mapRootRegistryDocumentError(operation string, err error) error {
 }
 
 func rootPoolRegistriesEqual(left, right rootPoolRegistry) bool {
+	if left.SchemaVersion != right.SchemaVersion || left.RangeMigration != right.RangeMigration {
+		return false
+	}
+
 	if len(left.Roots) != len(right.Roots) {
 		return false
 	}

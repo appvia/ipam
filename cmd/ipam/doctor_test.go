@@ -382,7 +382,7 @@ func TestDoctorAC10RedactsRegistryReadAndDecodeFailures(t *testing.T) {
 		data string
 		want string
 	}{
-		{"unsupported", `{"schema_version":2,"kind":"root_pool_registry","roots":[]}`, "unsupported schema"},
+		{"unsupported", `{"schema_version":3,"kind":"root_pool_registry","roots":[]}`, "unsupported schema"},
 		{"corrupt", `{"private":"registry-marker","schema_version":`, "invalid stored state"},
 	} {
 		t.Run(fixture.name, func(t *testing.T) {
