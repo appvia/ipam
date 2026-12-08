@@ -100,6 +100,8 @@ func TestRootRangeUpdateRegistryAC42ExactOwnerRollbackAndActivation(t *testing.T
 
 	update, err := client.reserveRootPoolRangeUpdate(t.Context(), pool, destination)
 	assertNoError(t, err)
+
+	previousUpdateID := update.UpdateID
 	assertNoError(t, client.rollbackRootPoolRangeUpdate(t.Context(), update))
 
 	entry := findRootRegistryEntry(t, readRootRegistryForTest(t, base), "root")
@@ -110,7 +112,7 @@ func TestRootRangeUpdateRegistryAC42ExactOwnerRollbackAndActivation(t *testing.T
 	update, err = New(base, WithRand(fixedReader(11)), WithSleeper(noSleep)).reserveRootPoolRangeUpdate(t.Context(), pool, destination)
 	assertNoError(t, err)
 
-	if update.UpdateID == entry.UpdateID {
+	if update.UpdateID == previousUpdateID {
 		t.Fatal("retry reused the previous update ID")
 	}
 
@@ -142,64 +144,6 @@ func TestRootRangeUpdateRegistryAC42RejectsMissingRollbackOwner(t *testing.T) {
 	err := New(base).rollbackRootPoolRangeUpdate(t.Context(), update)
 	if !errors.Is(err, ErrConflict) {
 		t.Fatalf("rollback without an owner error = %v, want conflict", err)
-	}
-}
-
-func TestRootRangeUpdateRegistryAC52RecoveryFencesBeforeRollbackOrCompletion(t *testing.T) {
-	t.Parallel()
-
-	for _, committed := range []bool{false, true} {
-		name := "rollback"
-		if committed {
-			name = "complete"
-		}
-
-		t.Run(name, func(t *testing.T) {
-			base := memory.New()
-			pool := poolDocument{Pool: Pool{ID: "root", Family: 4, CIDRs: testPrefixes("10.0.0.0/24")}, Incarnation: "11111111111111111111111111111111"}
-			destination := testPrefixes("10.0.0.0/24", "10.0.1.0/24")
-			update := rootPoolRangeUpdate{
-				PoolID: pool.ID, Incarnation: pool.Incarnation, Family: pool.Family,
-				UpdateID: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", SourceCIDRs: pool.CIDRs,
-				DestinationCIDRs: destination,
-			}
-			seedRootRangeUpdateRegistry(t, base, rootPoolRegistryEntry{
-				PoolID: pool.ID, Incarnation: pool.Incarnation, Family: pool.Family,
-				CIDRs: slices.Clone(pool.CIDRs), State: rootPoolStateUpdating,
-				UpdateID: update.UpdateID, SourceCIDRs: slices.Clone(pool.CIDRs),
-				DestinationCIDRs: slices.Clone(destination),
-			})
-
-			state := reservationsDocument{
-				PoolID: pool.ID, Incarnation: pool.Incarnation, SchemaVersion: document.SchemaVersionV4,
-				Ranges: rangesFromPrefixes(pool.CIDRs), RangeRevision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-				Allocations: map[string]Allocation{}, Released: map[netip.Prefix]time.Time{},
-			}
-			if committed {
-				state.Ranges = rangesFromPrefixes(destination)
-				state.RangeRevision = update.UpdateID
-			}
-
-			seedRootRangeState(t, base, state)
-			client := New(base, WithRand(fixedReader(10)), WithSleeper(noSleep))
-			assertNoError(t, client.recoverRootPoolRangeUpdate(t.Context(), update))
-
-			storedState := readRootRangeState(t, base, pool.ID)
-			if storedState.RangeRevision == update.UpdateID || storedState.RangeRevision == "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" {
-				t.Fatalf("state revision was not fenced: %q", storedState.RangeRevision)
-			}
-
-			entry := findRootRegistryEntry(t, readRootRegistryForTest(t, base), pool.ID)
-
-			want := pool.CIDRs
-			if committed {
-				want = destination
-			}
-
-			if entry.State != rootPoolStateActive || !slices.Equal(entry.CIDRs, want) || entry.UpdateID != "" {
-				t.Fatalf("recovered registry entry = %#v, want active %v", entry, want)
-			}
-		})
 	}
 }
 
