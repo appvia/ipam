@@ -14,9 +14,9 @@ import (
 	"strings"
 )
 
-// EncodeRootPoolRegistry serializes one version 1 root pool registry.
+// EncodeRootPoolRegistry serializes one supported root pool registry.
 func EncodeRootPoolRegistry(registry RootPoolRegistry) ([]byte, error) {
-	if registry.SchemaVersion != SchemaVersionV1 {
+	if registry.SchemaVersion != SchemaVersionV1 && registry.SchemaVersion != SchemaVersionV2 {
 		return nil, fmt.Errorf("schema_version %d: %w", registry.SchemaVersion, ErrUnsupportedSchema)
 	}
 
@@ -26,6 +26,15 @@ func EncodeRootPoolRegistry(registry RootPoolRegistry) ([]byte, error) {
 
 	if registry.Roots == nil {
 		return nil, fmt.Errorf("root pool registry roots must be an array: %w", ErrInvalidDocument)
+	}
+
+	if registry.SchemaVersion == SchemaVersionV1 && registry.RangeMigration != "" {
+		return nil, fmt.Errorf("v1 root pool registry cannot declare range_migration: %w", ErrInvalidDocument)
+	}
+
+	if registry.SchemaVersion == SchemaVersionV2 &&
+		registry.RangeMigration != "in_progress" && registry.RangeMigration != "complete" {
+		return nil, fmt.Errorf("v2 root pool registry range_migration is invalid: %w", ErrInvalidDocument)
 	}
 
 	registry.Roots = slices.Clone(registry.Roots)
@@ -41,7 +50,7 @@ func EncodeRootPoolRegistry(registry RootPoolRegistry) ([]byte, error) {
 	return encode(registry)
 }
 
-// DecodeRootPoolRegistry strictly parses one version 1 root pool registry.
+// DecodeRootPoolRegistry strictly parses one supported root pool registry.
 func DecodeRootPoolRegistry(data []byte) (RootPoolRegistry, error) {
 	var header struct {
 		SchemaVersion *int `json:"schema_version"`
@@ -66,7 +75,7 @@ func DecodeRootPoolRegistry(data []byte) (RootPoolRegistry, error) {
 		return RootPoolRegistry{}, err
 	}
 
-	if registry.SchemaVersion != SchemaVersionV1 {
+	if registry.SchemaVersion != SchemaVersionV1 && registry.SchemaVersion != SchemaVersionV2 {
 		return RootPoolRegistry{}, fmt.Errorf("schema_version %d: %w", *header.SchemaVersion, ErrUnsupportedSchema)
 	}
 
@@ -81,6 +90,19 @@ func DecodeRootPoolRegistry(data []byte) (RootPoolRegistry, error) {
 
 	if registry.Roots == nil {
 		return RootPoolRegistry{}, fmt.Errorf("root pool registry roots must be an array: %w", ErrInvalidDocument)
+	}
+
+	if registry.SchemaVersion == SchemaVersionV1 && registry.RangeMigration != "" {
+		return RootPoolRegistry{}, fmt.Errorf(
+			"v1 root pool registry cannot declare range_migration: %w", ErrInvalidDocument,
+		)
+	}
+
+	if registry.SchemaVersion == SchemaVersionV2 &&
+		registry.RangeMigration != "in_progress" && registry.RangeMigration != "complete" {
+		return RootPoolRegistry{}, fmt.Errorf(
+			"v2 root pool registry range_migration is invalid: %w", ErrInvalidDocument,
+		)
 	}
 
 	return registry, nil

@@ -95,11 +95,19 @@ func (client *Client) CreatePool(ctx context.Context, spec PoolSpec) (Pool, erro
 
 type createOutcome int
 
+type poolStorageMode int
+
 const (
 	createFinished createOutcome = iota
 	createIncomplete
 	createRaced
 	createContended
+)
+
+const (
+	poolStorageLegacy poolStorageMode = iota
+	poolStorageAllocationsV3
+	poolStorageNamedRangesV4
 )
 
 func createRetryError(poolID string, outcome createOutcome, last error) error {
@@ -131,7 +139,7 @@ var (
 func (client *Client) createPoolAttempt(
 	ctx context.Context,
 	spec PoolSpec,
-) (Pool, createOutcome, error) {
+) (result Pool, outcome createOutcome, err error) {
 	lock := client.poolLock(spec.ID)
 
 	locked, err := lock.LockContextOptimistically(ctx)
@@ -166,9 +174,32 @@ func (client *Client) createPoolAttempt(
 		return Pool{}, createIncomplete, errReservationsWithoutPool
 	}
 
+	if _, modeErr := client.allocationStateMode(ctx, spec.ParentPool); modeErr != nil {
+		return Pool{}, createFinished, modeErr
+	}
+
 	incarnation, err := client.newIncarnation()
 	if err != nil {
 		return Pool{}, createFinished, &OpError{Op: "create pool", Pool: spec.ID, Err: err}
+	}
+
+	fenceVersion, err := client.acquirePoolCreateFence(ctx, spec.ID, incarnation)
+	if err != nil {
+		return Pool{}, createFinished, err
+	}
+
+	defer func() {
+		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+
+		if cleanupErr := client.releasePoolCreateFence(cleanupCtx, spec.ID, incarnation, fenceVersion); cleanupErr != nil {
+			err = errors.Join(err, cleanupErr)
+		}
+	}()
+
+	storageMode, err := client.allocationStateMode(ctx, spec.ParentPool)
+	if err != nil {
+		return Pool{}, createFinished, err
 	}
 
 	pool := Pool{
@@ -219,11 +250,6 @@ func (client *Client) createPoolAttempt(
 
 	canonical, err := canonicalPool(pool)
 	if err == nil {
-		migrated, migrationErr := client.allocationStateMode(ctx, spec.ParentPool)
-		if migrationErr != nil {
-			err = migrationErr
-		}
-
 		if err == nil {
 			if spec.ParentPool == "" {
 				if err = client.reserveRootPoolRange(
@@ -245,7 +271,7 @@ func (client *Client) createPoolAttempt(
 				var outcome createOutcome
 
 				outcome, publicationPossible, err = client.publishPool(
-					ctx, poolDocument{Pool: canonical, Incarnation: incarnation}, migrated,
+					ctx, poolDocument{Pool: canonical, Incarnation: incarnation}, storageMode,
 				)
 
 				if locked {
@@ -378,12 +404,25 @@ func (client *Client) releaseOwnCarveOut(
 // select the legacy compatibility key. Any document it created and cannot keep
 // is removed again, conditionally on its own version.
 func (client *Client) publishPool(
-	ctx context.Context, proposed poolDocument, migrated bool,
+	ctx context.Context, proposed poolDocument, storageMode poolStorageMode,
 ) (createOutcome, bool, error) {
-	reservationsData, err := encodeAllocationStateDocument(reservationsDocument{
+	state := reservationsDocument{
 		PoolID: proposed.ID, Incarnation: proposed.Incarnation, Allocations: map[string]Allocation{},
 		Cooldown: proposed.Policy.Cooldown,
-	}, migrated)
+	}
+
+	if storageMode == poolStorageNamedRangesV4 {
+		proposed.SchemaVersion = document.SchemaVersionV3
+		proposed.MigrationCIDRs = append([]netip.Prefix(nil), proposed.CIDRs...)
+		state.SchemaVersion = document.SchemaVersionV4
+
+		state.Ranges = append([]NamedRange(nil), proposed.Ranges...)
+		state.RangeRevision = proposed.Incarnation
+	}
+
+	migrated := storageMode != poolStorageLegacy
+
+	reservationsData, err := encodeAllocationStateDocument(state, migrated)
 	if err != nil {
 		return createFinished, false, err
 	}
@@ -459,26 +498,58 @@ func (client *Client) verifyPublishedPool(
 	return createRaced, errCreateRaced
 }
 
-func (client *Client) allocationStateMode(ctx context.Context, parentPool string) (bool, error) {
+func (client *Client) allocationStateMode(ctx context.Context, parentPool string) (poolStorageMode, error) {
+	registry, err := client.readRangeMigrationRegistry(ctx)
+	if err != nil {
+		return poolStorageLegacy, err
+	}
+
+	if registry != nil {
+		switch registry.RangeMigration {
+		case rootPoolRangeMigrationInProgress:
+			return poolStorageLegacy, &OpError{
+				Op: "create pool", Reason: "range_migration_in_progress",
+				Err: fmt.Errorf("new pool creation is blocked during range migration: %w", ErrConflict),
+			}
+		case rootPoolRangeMigrationComplete:
+			if parentPool == "" {
+				return poolStorageNamedRangesV4, nil
+			}
+		}
+	}
+
 	if parentPool != "" {
 		documents, err := client.readPoolDocuments(ctx, parentPool)
 		if err != nil {
-			return false, err
+			return poolStorageLegacy, err
 		}
 
 		if !documents.usable() {
-			return false, &OpError{Op: "create pool", Pool: parentPool, Err: ErrNotFound}
+			return poolStorageLegacy, &OpError{Op: "create pool", Pool: parentPool, Err: ErrNotFound}
 		}
 
-		return documents.migrated, nil
+		if documents.pool.SchemaVersion == document.SchemaVersionV3 &&
+			documents.reservations.SchemaVersion == document.SchemaVersionV4 {
+			return poolStorageNamedRangesV4, nil
+		}
+
+		if documents.migrated {
+			return poolStorageAllocationsV3, nil
+		}
+
+		return poolStorageLegacy, nil
 	}
 
 	keys, err := client.store.List(ctx, allocationsPrefix)
 	if err != nil {
-		return false, err
+		return poolStorageLegacy, err
 	}
 
-	return len(keys) != 0, nil
+	if len(keys) != 0 {
+		return poolStorageAllocationsV3, nil
+	}
+
+	return poolStorageLegacy, nil
 }
 
 // createOwnDocument reports whether the document at key now holds this call's

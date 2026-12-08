@@ -103,11 +103,12 @@ type Range struct {
 	CIDR string `json:"cidr"`
 }
 
-// RootPoolRegistry is the version 1 root pool ownership registry.
+// RootPoolRegistry is the versioned root pool ownership registry.
 type RootPoolRegistry struct {
-	SchemaVersion int                     `json:"schema_version"`
-	Kind          string                  `json:"kind"`
-	Roots         []RootPoolRegistryEntry `json:"roots"`
+	SchemaVersion  int                     `json:"schema_version"`
+	Kind           string                  `json:"kind"`
+	Roots          []RootPoolRegistryEntry `json:"roots"`
+	RangeMigration string                  `json:"range_migration,omitempty"`
 }
 
 // RootPoolRegistryEntry records one root pool's lifecycle ownership claim.

@@ -243,7 +243,7 @@ func TestDiagnoseRootPoolsAC10RejectsCorruptStoredStateWithoutWrites(t *testing.
 		data string
 		want error
 	}{
-		{"unsupported", strings.Replace(valid, `"schema_version":1`, `"schema_version":2`, 1), ErrUnsupportedSchema},
+		{"unsupported", strings.Replace(valid, `"schema_version":1`, `"schema_version":3`, 1), ErrUnsupportedSchema},
 		{"malformed", `{`, ErrInvalidArgument},
 		{"duplicate", `{"schema_version":1,"kind":"root_pool_registry","roots":[{"pool_id":"alpha","incarnation":"11111111111111111111111111111111","family":4,"cidrs":["192.0.2.0/24"],"state":"active"},{"pool_id":"alpha","incarnation":"22222222222222222222222222222222","family":4,"cidrs":["198.51.100.0/24"],"state":"pending"}]}`, ErrInvalidArgument},
 	}

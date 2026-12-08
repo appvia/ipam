@@ -173,7 +173,7 @@ func TestPoolStatsCountsOnlyUnexpiredCooling(t *testing.T) {
 		t.Fatalf("Policy.Cooldown = %+v", stats.Policy.Cooldown)
 	}
 
-	if writes := recorder.writeKeys(); len(writes) != 4 {
+	if writes := withoutPoolCreateFenceWrites(recorder.writeKeys()); len(writes) != 4 {
 		t.Fatalf("writes = %v, want registry and pool publication writes", writes)
 	}
 

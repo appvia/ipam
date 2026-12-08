@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 
@@ -34,9 +35,26 @@ func TestCreateRootPoolReservesBeforePublishingDocuments(t *testing.T) {
 		poolKey("root"),
 		rootPoolRegistryKey,
 	}
-	if writes := store.writeKeys(); !slices.Equal(writes, want) {
-		t.Fatalf("CreatePool() writes = %v, want %v", writes, want)
+
+	writes := store.writeKeys()
+	if durableWrites := withoutPoolCreateFenceWrites(writes); !slices.Equal(durableWrites, want) {
+		t.Fatalf("CreatePool() writes = %v, want %v", durableWrites, want)
 	}
+
+	if len(writes) != len(want)+2 {
+		t.Fatalf("CreatePool() fence writes = %v", writes)
+	}
+}
+
+func withoutPoolCreateFenceWrites(writes []string) []string {
+	filtered := make([]string, 0, len(writes))
+	for _, write := range writes {
+		if !strings.HasPrefix(write, poolCreateFencesPrefix) {
+			filtered = append(filtered, write)
+		}
+	}
+
+	return filtered
 }
 
 func TestCreateRootPoolDoesNotReplacePresentInvalidRegistry(t *testing.T) {

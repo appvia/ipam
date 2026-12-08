@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/appvia/ipam/internal/document"
 	"github.com/appvia/ipam/storage"
 )
 
@@ -103,6 +104,16 @@ func (client *Client) migrateAllocationsPool(ctx context.Context, poolID string)
 	case state.legacy == nil && state.allocations == nil:
 		return migrationUnresolved, &OpError{Op: "migrate allocations", Pool: poolID, Err: ErrNotFound}
 	case state.legacy == nil:
+		if state.pool.SchemaVersion == document.SchemaVersionV3 &&
+			state.allocations.SchemaVersion == document.SchemaVersionV4 {
+			_, err := assembleMigratedPool(state.pool, *state.allocations)
+			if err != nil {
+				return migrationConflicted, wrapMigrationConflict(err)
+			}
+
+			return migrationUnchanged, nil
+		}
+
 		if err := validate(state.pool, *state.allocations); err != nil {
 			return migrationConflicted, wrapMigrationConflict(err)
 		}

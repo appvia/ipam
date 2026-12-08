@@ -106,7 +106,7 @@ func TestRootRegistryCodecAC10RejectsInvalidStateWithoutWriting(t *testing.T) {
 		errIs       error
 		errContains string
 	}{
-		{name: "unsupported schema", data: strings.Replace(valid, `"schema_version": 1`, `"schema_version": 2`, 1), errIs: ErrUnsupportedSchema, errContains: "unsupported schema"},
+		{name: "unsupported schema", data: strings.Replace(valid, `"schema_version": 1`, `"schema_version": 3`, 1), errIs: ErrUnsupportedSchema, errContains: "unsupported schema"},
 		{name: "missing schema", data: strings.Replace(valid, `  "schema_version": 1,
 `, "", 1), errIs: ErrInvalidArgument, errContains: "missing schema_version"},
 		{name: "malformed JSON", data: `{`, errIs: ErrInvalidArgument, errContains: "decode"},
