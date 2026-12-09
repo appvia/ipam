@@ -22,7 +22,7 @@ A caller submits an allocation request without selecting either a next-available
 
 ### Journey 3 - Correct an invalid command (Priority: P2)
 
-A command-line operator submits either a range with host bits or an allocation request with no mode. The command fails, gives the same actionable diagnosis as the library caller, and leaves the pool's allocation state unchanged.
+A command-line operator submits either a range with host bits or an allocation request with no mode. The command exits with the usage status, prints the applicable actionable diagnosis, and leaves the pool's allocation state unchanged.
 
 **Why this priority**: Operators need to detect and correct input mistakes through the product's interactive interface, not only through a caller integration.
 
@@ -35,27 +35,27 @@ A maintainer preparing the provider-compatible release reviews migration guidanc
 ## Functional requirements
 
 - **FR-1**: Allocation requests containing host bits must be rejected rather than changed to the corresponding network range.
-- **FR-2**: A rejected host-bit request must identify the applicable `ErrInvalidCIDR` category and name the exact masked network as a correction.
+- **FR-2**: A caller-side host-bit rejection must match `ErrInvalidCIDR` and name the exact masked network as a correction.
 - **FR-3**: Allocation requests must explicitly select either a next-available range size or an exact range; an omitted mode is invalid.
 - **FR-4**: A deliberate full-width request must remain representable through an explicit selector.
-- **FR-5**: Library and command-line allocation entry points must apply the same input rejection and diagnostic behavior.
+- **FR-5**: Library and command-line allocation entry points must agree on each invalid input's observable outcome: the caller-visible category and command exit status describe the same rejection, and both name the same correction where one exists.
 - **FR-6**: Rejected allocation requests must leave allocation and release state unchanged.
 - **FR-7**: Existing behavior for reading stored documents and creating pools remains unchanged.
 - **FR-8**: Release migration guidance must describe the new rejection behavior and the required caller actions.
 
 ## Acceptance criteria *(mandatory)*
 
-- **AC-1**: **Given** a usable pool and an IPv4 range containing host bits, **When** a caller submits that range for allocation, **Then** the request fails with `ErrInvalidCIDR`, the error names the corresponding masked network, and no allocation is created.
-- **AC-2**: **Given** a usable pool and an IPv6 range containing host bits, **When** a caller submits that range for allocation, **Then** the request fails with `ErrInvalidCIDR`, the error names the corresponding masked network, and no allocation is created.
+- **AC-1**: **Given** a usable pool and an otherwise valid request with exactly one explicit-selector IPv4 range containing host bits, **When** a caller submits that request for allocation, **Then** it fails with `ErrInvalidCIDR`, the error names the corresponding masked network, and no allocation is created.
+- **AC-2**: **Given** a usable pool and an otherwise valid request with exactly one explicit-selector IPv6 range containing host bits, **When** a caller submits that request for allocation, **Then** it fails with `ErrInvalidCIDR`, the error names the corresponding masked network, and no allocation is created.
 - **AC-3**: **Given** a usable pool and an allocation specification with neither a selected next-available size nor an explicit range, **When** the caller submits it, **Then** the request fails with `ErrInvalidArgument`, identifies that an allocation mode is required, and no allocation is created.
 - **AC-4**: **Given** an allocation specification that selects a next-available range by a valid nonzero size, **When** the caller submits it to a pool with matching space, **Then** the allocation follows the existing placement and policy rules without requiring a change to the request.
 - **AC-5**: **Given** an allocation specification that selects an explicit canonical range, **When** the caller submits it to a pool where that range is available, **Then** the allocation follows the existing explicit-range rules and records the requested canonical range.
 - **AC-6**: **Given** an available whole-family range, **When** a caller deliberately requests that full-width range using an explicit selector, **Then** the request remains representable and is evaluated by the existing pool, containment, and availability rules.
 - **AC-7**: **Given** an allocation request already associated with a caller-supplied allocation identity, **When** a caller repeats that identity with a range containing host bits, **Then** the invalid range is rejected before idempotency can return or conflict with the existing allocation, and the existing allocation remains unchanged.
-- **AC-8**: **Given** a range containing host bits, **When** any supported allocation entry point receives it, **Then** each entry point reports the same public error category and masked-network correction, without one path silently accepting or normalizing the range.
-- **AC-9**: **Given** an allocation request with no selected mode, **When** any supported allocation entry point receives it, **Then** each entry point reports the same invalid-argument diagnosis and creates no allocation.
-- **AC-10**: **Given** a command-line allocation command and a range containing host bits, **When** the operator runs the command, **Then** it exits unsuccessfully, writes an actionable diagnostic naming the masked network, and emits no successful allocation result.
-- **AC-11**: **Given** a command-line allocation command with neither allocation mode selected, **When** the operator runs the command, **Then** it exits unsuccessfully, writes a diagnostic that identifies the missing allocation mode, and emits no successful allocation result.
+- **AC-8**: **Given** an otherwise valid allocation request with exactly one explicit selector whose range contains host bits, **When** a supported allocation entry point receives it, **Then** a direct caller receives an error matching `ErrInvalidCIDR`, a command-line invocation exits with status `2`, and both diagnoses name the same masked-network correction without silently accepting or normalizing the range.
+- **AC-9**: **Given** an allocation request with no selected mode, **When** a supported allocation entry point receives it, **Then** a direct caller receives an error matching `ErrInvalidArgument`, a command-line invocation exits with status `2`, both diagnoses identify the missing allocation mode, and neither entry point creates an allocation.
+- **AC-10**: **Given** an otherwise valid command-line allocation command with exactly one explicit CIDR selector whose range contains host bits, **When** the operator runs the command, **Then** it exits with status `2`, writes an actionable diagnostic naming the masked network, and emits no successful allocation result.
+- **AC-11**: **Given** a command-line allocation command with neither allocation mode selected, **When** the operator runs the command, **Then** it exits with status `2`, writes a diagnostic that identifies the missing allocation mode, and emits no successful allocation result.
 - **AC-12**: **Given** a rejected host-bit or mode-omission request, **When** the caller inspects the pool immediately after the failure, **Then** its allocation count, allocated ranges, and release state are identical to their state before the request.
 - **AC-13**: **Given** a stored pool or allocation document containing a historically accepted non-canonical range or omitted-mode representation, **When** that document is read under the existing document rules, **Then** this requirement does not change whether the document is accepted, normalized, or rejected.
 - **AC-14**: **Given** a caller creating a pool with a CIDR containing host bits, **When** pool creation runs, **Then** the existing pool-creation canonicalization behavior remains unchanged.
@@ -64,14 +64,16 @@ A maintainer preparing the provider-compatible release reviews migration guidanc
 ### Edge cases
 
 - **AC-16**: **Given** an IPv4 range whose address has host bits and an IPv6 range whose address has host bits, **When** either range is submitted in the same request stream, **Then** each request is rejected independently with its own exact masked-network suggestion.
-- **AC-17**: **Given** an explicit canonical range and a next-available size selected together, **When** the caller submits the allocation request, **Then** the request remains invalid because the selectors are mutually exclusive and no allocation is created.
+- **AC-17**: **Given** an explicit range, whether canonical or containing host bits, and a next-available size selected together, **When** the allocation request is submitted through a supported entry point, **Then** selector-shape validation runs before CIDR validation, a direct call fails with `ErrInvalidArgument`, a command-line call exits with the existing usage status `2`, and no allocation or CIDR-correction result is produced.
 - **AC-18**: **Given** a full-width range that lies outside or conflicts with the pool under existing rules, **When** a caller deliberately selects that range, **Then** the request is evaluated by and fails under the existing containment or availability rules rather than being treated as an omitted mode.
+- **AC-19**: **Given** an allocation created with a caller-supplied identity and an explicit canonical range, **When** the caller repeats the same identity and canonical range in the same pool, **Then** the operation returns the existing allocation and creates no additional allocation.
+- **AC-20**: **Given** an otherwise valid request whose single explicit IPv4-mapped IPv6 range contains host bits after conversion, **When** it is submitted by a direct caller or through the command line, **Then** the direct caller receives `ErrInvalidCIDR`, the command exits with status `2`, and both diagnoses suggest the unmapped canonical IPv4 masked network, with no allocation created.
 
 ## Non-functional requirements *(mandatory)*
 
 - **NFR-1**: Rejected host-bit and omitted-mode requests cause 0 allocation-state changes per request.
 - **NFR-2**: Each host-bit rejection names exactly 1 corresponding masked network, sufficient for the caller to resubmit without guessing the correction.
-- **NFR-3**: Library and command-line handling provide 100% agreement on the public error category for the same invalid request kind.
+- **NFR-3**: For 100% of host-bit rejection cases, direct calls match `ErrInvalidCIDR` while command-line calls exit with status `2`; for 100% of omitted-mode cases, direct calls match `ErrInvalidArgument` while command-line calls exit with status `2`.
 - **NFR-4**: The breaking behavior is accompanied by 1 release migration note before the provider-compatible release is declared ready.
 
 ## Key entities *(include if the feature involves data)*
@@ -94,10 +96,12 @@ A maintainer preparing the provider-compatible release reviews migration guidanc
 ## Assumptions *(mandatory; may be empty)*
 
 - **ASM-1**: A zero-value allocation specification is invalid and an allocation mode must be explicit. A deliberate whole-address-space request remains available through an explicit selector; this replaces the baseline interpretation of an omitted mode as a next-available full-width request.
-- **ASM-2**: Caller-supplied ranges containing host bits are rejected before normalization. The allocation operation and command-line entry point identify the error as `ErrInvalidCIDR` and name the masked network, replacing baseline equivalence between masked and unmasked explicit requests.
-- **ASM-3**: The command-line allocation path applies the same validation as direct callers and translates that result into an unsuccessful command with an actionable diagnostic.
+- **ASM-2**: Caller-supplied ranges containing host bits are rejected before normalization. Direct callers receive `ErrInvalidCIDR`; command-line callers receive exit status `2`. Both entry points name the masked network. This resolves the inconsistency in `brief.md:46`, whose wording applies the direct-call category to the command line, and replaces baseline equivalence between masked and unmasked explicit requests while retaining replay of the same canonical request.
+- **ASM-3**: The command-line allocation path applies the same validation outcome as direct callers and translates `ErrInvalidCIDR` or `ErrInvalidArgument` into exit status `2` with an actionable diagnostic, consistent with BASE-0014-cli AC-38.
 - **ASM-4**: Release guidance records the caller migration and the dependency on a provider-compatible release.
 - **ASM-5**: Validation applies only to caller-supplied allocation requests; stored-document and pool-creation behavior remains unchanged.
+- **ASM-6**: Selector-shape validation runs before CIDR validation: a request selecting both or neither modes retains the existing `ErrInvalidArgument` and command-line usage behavior, even if an accompanying range contains host bits. This follows BASE-0003-allocations AC-14, BASE-0014-cli AC-33, `allocation.go:723-729`, and `cmd/ipam/commands.go:695-710`.
+- **ASM-7**: For an IPv4-mapped IPv6 allocation range, the correction uses the existing unmapped, canonical IPv4 form after subtracting 96 from the prefix length. This follows BASE-0005-input-validation AC-4 and `canonical.go:43-48`.
 
 ## Open questions *(blockers only, at most 3; empty before G2)*
 
