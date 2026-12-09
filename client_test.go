@@ -335,6 +335,101 @@ func TestCreatePoolConcurrentSameAndDifferentSpecs(t *testing.T) {
 	})
 }
 
+func TestCreatePoolAC3DifferentSpecsLosingCreatorWritesNothing(t *testing.T) {
+	base := memory.New()
+	ready := []chan struct{}{make(chan struct{}), make(chan struct{})}
+	resume := make(chan struct{})
+	recorders := make([]*committedWriteStore, 2)
+	clients := make([]*Client, 2)
+
+	for index := range clients {
+		recorders[index] = &committedWriteStore{Storage: base}
+		clients[index] = New(
+			&createReadBarrierStore{
+				Storage: recorders[index],
+				key:     allocationsKey("prod"),
+				ready:   ready[index],
+				resume:  resume,
+			},
+			WithRand(mathrand.New(mathrand.NewSource(int64(index)+1))),
+			WithSleeper(yieldSleeper),
+			WithMaxAttempts(0),
+		)
+	}
+
+	results := make([]poolResult, len(clients))
+
+	var wait sync.WaitGroup
+	for index, client := range clients {
+		wait.Add(1)
+
+		go func() {
+			defer wait.Done()
+
+			results[index].pool, results[index].err = client.CreatePool(t.Context(), PoolSpec{
+				ID:    "prod",
+				CIDRs: []netip.Prefix{netip.MustParsePrefix(fmt.Sprintf("10.%d.0.0/16", index))},
+			})
+		}()
+	}
+
+	for _, reached := range ready {
+		<-reached
+	}
+
+	close(resume)
+	wait.Wait()
+
+	successes := 0
+
+	for index, result := range results {
+		if result.err == nil {
+			successes++
+
+			continue
+		}
+
+		if !conflictReason(result.err, "pool_exists") {
+			t.Fatalf("losing creator %d error = %v, want pool_exists", index, result.err)
+		}
+
+		if writes := recorders[index].committedKeys(); len(writes) != 0 {
+			t.Fatalf("losing creator %d committed writes %v", index, writes)
+		}
+	}
+
+	if successes != 1 {
+		t.Fatalf("successful creators = %d, want 1", successes)
+	}
+}
+
+type createReadBarrierStore struct {
+	storage.Storage
+	key    string
+	ready  chan struct{}
+	resume chan struct{}
+	once   sync.Once
+}
+
+func (store *createReadBarrierStore) Get(
+	ctx context.Context,
+	key string,
+) ([]byte, storage.Version, error) {
+	data, version, err := store.Storage.Get(ctx, key)
+	if key == store.key {
+		store.once.Do(func() {
+			close(store.ready)
+
+			select {
+			case <-store.resume:
+			case <-ctx.Done():
+			}
+		})
+	}
+
+	return data, version, err
+}
+
 func TestAllocatePermanentPreconditionUsesExactlyMaxAttempts(t *testing.T) {
 	t.Parallel()
 
