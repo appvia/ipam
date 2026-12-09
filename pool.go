@@ -194,12 +194,16 @@ func (client *Client) createPoolAttempt(
 		return Pool{}, createFinished, &OpError{Op: "create pool", Pool: spec.ID, Err: err}
 	}
 
-	fenceVersion, err := client.acquirePoolCreateFence(ctx, spec.ID, incarnation)
-	if err != nil {
-		return Pool{}, createFinished, err
-	}
+	var (
+		fenceVersion  storage.Version
+		fenceAcquired bool
+	)
 
 	defer func() {
+		if !fenceAcquired {
+			return
+		}
+
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
 
@@ -208,9 +212,13 @@ func (client *Client) createPoolAttempt(
 		}
 	}()
 
-	storageMode, err := client.allocationStateMode(ctx, spec.ParentPool)
-	if err != nil {
-		return Pool{}, createFinished, err
+	acquireFence := func() error {
+		fenceVersion, err = client.acquirePoolCreateFence(ctx, spec.ID, incarnation)
+		if err == nil {
+			fenceAcquired = true
+		}
+
+		return err
 	}
 
 	pool := Pool{
@@ -224,7 +232,18 @@ func (client *Client) createPoolAttempt(
 		pool.Policy.Strategy = StrategyBestFit
 	}
 
+	var storageMode poolStorageMode
+
 	if spec.ParentPool != "" {
+		if err := acquireFence(); err != nil {
+			return Pool{}, createFinished, err
+		}
+
+		storageMode, err = client.allocationStateMode(ctx, spec.ParentPool)
+		if err != nil {
+			return Pool{}, createFinished, err
+		}
+
 		carveID := reservedAllocationID(spec.ID, incarnation)
 
 		allocation, _, allocateErr := client.allocateWithStatus(
@@ -262,6 +281,14 @@ func (client *Client) createPoolAttempt(
 	canonical, err := canonicalPool(pool)
 	if err == nil {
 		if err == nil {
+			releaseRootReservation := func(cause error) error {
+				return client.releaseOwnRootPoolReservation(
+					ctx,
+					poolDocument{Pool: canonical, Incarnation: incarnation},
+					cause,
+				)
+			}
+
 			if spec.ParentPool == "" {
 				if err = client.reserveRootPoolRange(
 					ctx,
@@ -275,6 +302,15 @@ func (client *Client) createPoolAttempt(
 				}
 
 				reservedRoot = true
+
+				if err = acquireFence(); err != nil {
+					return Pool{}, createFinished, releaseRootReservation(err)
+				}
+
+				storageMode, err = client.allocationStateMode(ctx, spec.ParentPool)
+				if err != nil {
+					return Pool{}, createFinished, releaseRootReservation(err)
+				}
 			}
 
 			locked, err = lock.LockContextOptimistically(ctx)
