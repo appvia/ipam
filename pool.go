@@ -270,6 +270,14 @@ func (client *Client) createPoolAttempt(
 	canonical, err := canonicalPool(pool)
 	if err == nil {
 		if err == nil {
+			releaseRootReservation := func(cause error) error {
+				return client.releaseOwnRootPoolReservation(
+					ctx,
+					poolDocument{Pool: canonical, Incarnation: incarnation},
+					cause,
+				)
+			}
+
 			if spec.ParentPool == "" {
 				if err = client.reserveRootPoolRange(
 					ctx,
@@ -285,20 +293,12 @@ func (client *Client) createPoolAttempt(
 				reservedRoot = true
 
 				if err = acquireFence(); err != nil {
-					return Pool{}, createFinished, client.releaseOwnRootPoolReservation(
-						ctx,
-						poolDocument{Pool: canonical, Incarnation: incarnation},
-						err,
-					)
+					return Pool{}, createFinished, releaseRootReservation(err)
 				}
 
 				storageMode, err = client.allocationStateMode(ctx, spec.ParentPool)
 				if err != nil {
-					return Pool{}, createFinished, client.releaseOwnRootPoolReservation(
-						ctx,
-						poolDocument{Pool: canonical, Incarnation: incarnation},
-						err,
-					)
+					return Pool{}, createFinished, releaseRootReservation(err)
 				}
 			}
 
