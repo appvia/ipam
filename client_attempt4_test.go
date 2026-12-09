@@ -475,6 +475,90 @@ func TestCreatePoolRaceLocalLoop(t *testing.T) {
 	}
 }
 
+func TestCreatePoolRaceAC3PendingWritersAvoidFenceChurn(t *testing.T) {
+	base, err := local.New(t.TempDir())
+	assertNoError(t, err)
+	t.Cleanup(func() { _ = base.Close() })
+
+	committed := &committedWriteStore{Storage: base}
+	store := newGateStore(committed)
+	publication := store.arm("create", reservationsKey("p"))
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	results := make([]error, 8)
+	pools := make([]Pool, 8)
+	done := make(chan int, len(results))
+
+	go func() {
+		pools[0], results[0] = New(store, WithSleeper(yieldSleeper), WithMaxAttempts(0)).
+			CreatePool(ctx, PoolSpec{ID: "p", CIDRs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/16")}})
+		done <- 0
+	}()
+
+	select {
+	case <-publication.reached:
+	case <-ctx.Done():
+		t.Fatalf("winner did not reach publication: %v", ctx.Err())
+	}
+
+	retried := make(chan int, len(results)-1)
+	for worker := 1; worker < len(results); worker++ {
+		worker := worker
+		var once sync.Once
+
+		go func() {
+			sleeper := func(ctx context.Context, _ time.Duration) error {
+				once.Do(func() { retried <- worker })
+				runtime.Gosched()
+
+				return ctx.Err()
+			}
+
+			pools[worker], results[worker] = New(store, WithSleeper(sleeper), WithMaxAttempts(0)).
+				CreatePool(ctx, PoolSpec{ID: "p", CIDRs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/16")}})
+			done <- worker
+		}()
+	}
+
+	for range len(results) - 1 {
+		select {
+		case <-retried:
+		case <-ctx.Done():
+			t.Fatalf("losers did not observe pending reservation: %v", ctx.Err())
+		}
+	}
+
+	fenceWrites := 0
+	for _, key := range committed.committedKeys() {
+		if strings.HasPrefix(key, poolCreateFencesPrefix+"p/") {
+			fenceWrites++
+		}
+	}
+
+	if fenceWrites != 1 {
+		t.Fatalf("fence writes while winner reserved pool = %d, want only winner fence", fenceWrites)
+	}
+
+	close(publication.resume)
+
+	for range results {
+		select {
+		case worker := <-done:
+			if results[worker] != nil {
+				t.Fatalf("worker %d CreatePool() = %v", worker, results[worker])
+			}
+
+			if pools[worker].ID != "p" {
+				t.Fatalf("worker %d pool ID = %q, want p", worker, pools[worker].ID)
+			}
+		case <-ctx.Done():
+			t.Fatalf("creators did not converge: %v", ctx.Err())
+		}
+	}
+}
+
 func TestCreatePoolExistingDifferentSpecWritesNothing(t *testing.T) {
 	base := memory.New()
 	admin := New(base, WithSleeper(noSleep))
