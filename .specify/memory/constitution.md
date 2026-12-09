@@ -2,7 +2,7 @@
 
 > **DRAFT** - not yet ratified. The platform team owns this file. Changes land through a pull request to `appvia/agentic-delivery` and reach product repos through repo-sync.
 
-**Version**: 0.5.1-draft | **Ratified**: pending | **Last amended**: 2026-11-27
+**Version**: 0.6.0-draft | **Ratified**: pending | **Last amended**: 2026-12-08
 
 This constitution sets the non-negotiables for every Requirement, spec, plan and Story delivered through the spec-driven pipeline. Agents and humans read it before writing a brief, spec, design or Story. A design that breaks a rule here must list the exception in its Constitution Check. The G3 approver's `gate:design-approved` on the merged design is the explicit, recorded sign-off for every exception listed there, and only for those; no further approval is needed to build with them.
 
@@ -34,7 +34,7 @@ Each principle bullet carries a stable id, `C-<roman>.<n>` (roman numeral of the
 - **C-III.2** The product's stack is chosen in the design stage and recorded, with the reason, in an ADR under the spec (`specs/<REQ>/decisions/`). It is approved at G3 with the design.
 - **C-III.3** Every language, SDK and tool the repo uses (compilers, runtimes, linters, formatters, generators, CLIs) is declared in `mise.toml` with an exact version and locked in a committed `mise.lock` for every CI platform. Tools come from mise backends that verify downloads; the `asdf` and `vfox` plugin backends are not used.
 - **C-III.4** CI installs those tools only through mise from `mise.toml` and `mise.lock` in locked mode (for example `jdx/mise-action` with `MISE_LOCKED=1`), and pins no tool version anywhere else; a lint or setup action uses the binary mise installed. CI builds, tests and lints on every pull request. The pipeline's pr-verify and F4 checks read those CI results.
-- **C-III.5** Language package dependencies keep their ecosystem lockfile (`go.sum`, `package-lock.json`, `.terraform.lock.hcl`). Anything mise cannot install is an exception listed in the design's Constitution Check, which G3 approves.
+- **C-III.5** Language package dependencies keep their ecosystem lockfile (`go.sum`, `package-lock.json`, `.terraform.lock.hcl`). Anything else mise cannot install is an exception listed in the design's Constitution Check, which G3 approves. The one standing exception is a download that a platform tool pack in `appvia/agentic-delivery` allows for a stack the product's registry entry lists, such as the Playwright browsers of the `frontend` pack: the platform team approved the pack, so the design lists no exception for it.
 - **C-III.6** When an org skill exists for the stack (for example `typescript-node` or `terraform-module`), the design names it. When none exists, the design states the build, test and lint commands explicitly, and a new skill can be proposed to `appvia/agent-skills`.
 - **C-III.7** Infrastructure as code is never applied by agents.
 
