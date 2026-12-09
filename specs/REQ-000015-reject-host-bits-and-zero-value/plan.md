@@ -115,9 +115,13 @@ replay, release state, existing placement and policy, and provider compatibility
    legacy helper directly. This distinction prevents strict ordinary-allocation
    semantics from leaking into pool lifecycle behavior (FR-7, AC-13, AC-14).
 7. The CLI keeps its exact-one-changed-flag check before opening the client.
-   For syntactically valid host-bit input it calls `Client.Allocate` and passes
-   through the resulting `OpError`, giving the library and CLI the same
-   correction and the existing `2` exit status (AC-8..AC-11, AC-17, NFR-3).
+   A missing flag fails there, while an explicitly supplied
+   `--prefix-length 0` passes the flag-shape check, creates a zero-valued
+   next selector and reaches `Client.Allocate`, which rejects it as missing
+   mode before storage access. For syntactically valid host-bit input, the CLI
+   calls the same boundary and passes through the resulting `OpError`, giving
+   direct and command-line callers the same category or correction and the
+   existing `2` exit status (AC-8..AC-11, AC-17, NFR-3).
 
 ## Child-pool and stored-document boundary
 
@@ -167,14 +171,14 @@ These are proposed proof names; this design does not claim they have run.
 
 | Acceptance criteria | Proof | Named test, check or review |
 | --- | --- | --- |
-| AC-1, AC-2, AC-16, AC-20 | test | `TestAllocateAC1RejectsHostBitsIPv4`, `TestAllocateAC2RejectsHostBitsIPv6`, `TestAllocateAC16RejectsEachHostBitRange`, and `TestAllocateAC20RejectsMappedHostBits`; each verifies one exact correction, `errors.Is(ErrInvalidCIDR)` and unchanged state. |
-| AC-3, AC-9, AC-17 | test | `TestAllocateAC3RejectsOmittedMode` and `TestAllocateAC17SelectorShapePrecedesCIDR`; assert `ErrInvalidArgument`, actionable missing/shape diagnosis, and no allocation. Add CLI variants in `TestAllocCreateRejectedRequestsExitTwo`. |
+| AC-1, AC-2, AC-16, AC-20 | test | `TestAllocateAC1RejectsHostBitsIPv4`, `TestAllocateAC2RejectsHostBitsIPv6`, `TestAllocateAC16RejectsEachHostBitRange`, and `TestAllocateAC20RejectsMappedHostBits`; each verifies one exact correction, `errors.Is(ErrInvalidCIDR)` and unchanged state. `TestAllocateAC20AcceptsCanonicalMappedIPv4` separately proves a canonical mapped selector contained in the pool succeeds and stores the converted native IPv4 CIDR. |
+| AC-3, AC-9, AC-17 | test | `TestAllocateAC3RejectsOmittedMode` and `TestAllocateAC17SelectorShapePrecedesCIDR`; assert `ErrInvalidArgument`, actionable missing/shape diagnosis, and no allocation. Add CLI variants in `TestAllocCreateRejectedRequestsExitTwo`, including no flags and explicit `--prefix-length 0`. |
 | AC-4 | test | `TestAllocateAC4KeepsNextAvailableAllocation`; valid nonzero prefix lengths follow existing placement/policy and exact-result checks. |
 | AC-5 | test | `TestAllocateAC5KeepsExplicitCanonicalRequest`; canonical explicit requests still allocate and record the requested prefix. |
 | AC-6, AC-18 | test | `TestAllocateAC6KeepsExplicitFullWidthMode`; `/0` is accepted only as an explicit selector and then follows existing containment/availability rules. |
 | AC-7, AC-19 | test | `TestAllocateAC7RejectsHostBitsBeforeIdempotency`; an existing ID with invalid input returns `ErrInvalidCIDR`, while identical canonical replay remains the pre-existing success path. |
-| AC-8, AC-10, AC-20 | test | `TestAllocCreateAC8AndAC10HostBitDiagnosis`; CLI output has the same masked correction, status `2`, and no success output. |
-| AC-9, AC-11 | test | `TestAllocCreateAC9AndAC11MissingMode`; CLI status `2`, missing-mode diagnosis and no successful result. |
+| AC-8, AC-10, AC-20 | test | `TestAllocCreateAC8AndAC10HostBitDiagnosis`; CLI output has the same masked correction, status `2`, and no success output. `TestAllocCreateAC20AcceptsCanonicalMappedIPv4` additionally proves a canonical mapped selector succeeds and emits the converted native IPv4 CIDR. |
+| AC-9, AC-11 | test | `TestAllocCreateAC9AndAC11MissingMode` covers the no-flag check; `TestAllocCreateAC9RejectsExplicitPrefixLengthZero` covers the changed-flag path. Both require status `2`, a missing-mode diagnosis, no successful result and no storage/state access. |
 | AC-12, NFR-1 | test | `TestAllocateAC12RejectedRequestsPreserveState`; compare allocation and release views before and after library host-bit and omission failures. |
 | AC-13 | test | Existing document-codec/read suites remain unchanged and a `TestAllocateAC13DoesNotChangeStoredReads` regression fixture reads the historically accepted shape. No read policy is edited. |
 | AC-14 | test | `TestPoolCreateAC14StillMasksHostBits` covers root creation; `TestCreatePoolAC14ChildCarveOutAndReplayStillUseCanonicalRequest` covers a child host-bit carve-out and same-spec replay, proving the `allowChildID=true` branch and `poolMatchesSpec` retain masking. |
@@ -188,7 +192,7 @@ These are proposed proof names; this design does not claim they have run.
 | Risk | Likelihood | Impact | Mitigation |
 | --- | --- | --- | --- |
 | Strict validation is accidentally reused by child-pool creation | Low | Medium | Dispatch on `allowChildID` inside the shared `allocateWithStatus` seam: false uses strict parsing, true and direct child validation/replay keep `canonicalAllocationRequest`; pin root, child create and child replay under AC-14. |
-| A mapped-address comparison converts before checking host-bit loss | Low | Medium | Test mapped noncanonical and mapped canonical input separately; derive correction in native IPv4 after prefix adjustment. |
+| A mapped-address comparison converts before checking host-bit loss or rejects all mapped input | Low | Medium | Named direct-library and CLI tests cover mapped noncanonical rejection and canonical mapped acceptance/conversion separately; derive any correction in native IPv4 after prefix adjustment. |
 | Callers use `PrefixLength: 0` intentionally for `/0` | Medium | Medium | Error names the required mode; release note gives the explicit `/0` CIDR migration. |
 | Library and CLI diagnoses diverge | Low | Low | CLI delegates syntactically parsed explicit ranges to the library and tests the same correction string. |
 

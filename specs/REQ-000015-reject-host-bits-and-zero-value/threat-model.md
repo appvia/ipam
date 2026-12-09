@@ -40,8 +40,8 @@ Trust boundaries:
 | ID / area | Asset | Entry point and threat | Impact | Likelihood | Mitigation the design or a Story carries | Trace |
 | --- | --- | --- | --- | --- | --- | --- |
 | T-1: input handling | Caller allocation intent | A prefix with IPv4 or IPv6 host bits reaches masking and silently becomes another range | High: unintended address space is reserved | Low if strict pre-canonicalization comparison is tested for both families | Detect host-bit loss before accepting the canonical request; return one masked suggestion and never continue. Named AC-1/AC-2/AC-16 tests. | FR-1, FR-2, AC-1, AC-2, AC-16 |
-| T-2: mapped-address input | Caller allocation intent | Representation conversion of mapped IPv4 hides host bits or rejects a valid canonical mapped value incorrectly | Medium: wrong correction or unavailable valid request | Low with family-specific comparison | Compare after unmapping and prefix adjustment, test canonical and host-bit mapped values separately, and emit native IPv4 correction. | ASM-2, AC-20 |
-| T-3: omitted mode | Pool allocation state and address-space availability | A zero-value request is interpreted as next `/0` and reserves a whole family | High: accidental full-family exhaustion | Low after strict selector rule; medium for unupgraded callers | Treat `PrefixLength == 0` plus invalid CIDR as `ErrInvalidArgument`; require explicit canonical `/0` and document migration. | FR-3, FR-4, AC-3, AC-6, AC-18 |
+| T-2: mapped-address input | Caller allocation intent | Representation conversion of mapped IPv4 hides host bits or rejects a valid canonical mapped value incorrectly | Medium: wrong correction or unavailable valid request | Low with family-specific comparison | Compare after unmapping and prefix adjustment; separately test canonical mapped success and host-bit rejection through library and CLI, assert native IPv4 conversion, and emit the native correction only for host-bit loss. | ASM-2, AC-20 |
+| T-3: omitted mode | Pool allocation state and address-space availability | A zero-value request is interpreted as next `/0` and reserves a whole family | High: accidental full-family exhaustion | Low after strict selector rule; medium for unupgraded callers | Treat `PrefixLength == 0` plus invalid CIDR as `ErrInvalidArgument`; prove both a no-flag CLI command and explicit `--prefix-length 0` fail before state access; require explicit canonical `/0` and document migration. | FR-3, FR-4, AC-3, AC-6, AC-9, AC-11, AC-18 |
 | T-4: validation ordering | Existing allocation identity | Host-bit input with an existing caller ID reaches idempotency and returns/conflicts as though the request were valid | Medium: automation falsely treats an invalid retry as committed or masks input error | Low if boundary order is pinned | Build the strict request before `allocateAttempt` and add an existing-ID invalid-range regression test. | AC-7, AC-19 |
 | T-5: selector ambiguity | Caller allocation intent | Both selectors are supplied and the CIDR check masks the error or emits a misleading correction | Medium: caller cannot identify the true configuration error | Low | Run selector shape before CIDR canonicality in library and before CLI parsing; table-test direct and CLI outcomes. | AC-17 |
 | T-5a: invalid selected length | Caller allocation intent | A negative or out-of-range nonzero prefix is misclassified as omitted mode and automation receives the wrong correction path | Medium: caller is directed to select a mode that is already selected | Low | Treat every nonzero value as a selected next mode; after shape validation preserve existing `ErrInvalidCIDR` length classification with a baseline regression test. | ASM-8, BASE-0003 AC-17 |
@@ -58,9 +58,13 @@ Trust boundaries:
 - Add named direct-call tests for IPv4, IPv6, mapped IPv4, each masked
   correction, existing-ID replay, selector precedence, explicit `/0`, and
   unchanged-state/no-write behavior (T-1 through T-6).
+- Add direct and CLI canonical-mapped acceptance tests, separate from mapped
+  host-bit rejection, and assert conversion to the contained native IPv4 CIDR
+  (T-2).
 - Add CLI harness cases that compare direct and CLI correction text, status `2`
-  and absence of successful output for host-bit and omitted-mode input (T-7,
-  T-8).
+  and absence of successful output for host-bit and omitted-mode input. Cover
+  no flag and explicitly supplied `--prefix-length 0` separately; both must
+  avoid storage/state access (T-3, T-7, T-8).
 - Add a selected-invalid-length regression test that distinguishes
   `ErrInvalidCIDR` for every nonzero value from `ErrInvalidArgument` for an
   omitted selector (T-5a).

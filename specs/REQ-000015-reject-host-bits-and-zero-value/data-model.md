@@ -46,7 +46,12 @@ request. It either produces the ordinary canonical `Request` or returns an
 error. Every nonzero `PrefixLength`, including an invalid value, counts as the
 next selector being present. For mapped IPv4, host-bit detection runs after
 unmapping and adjusting the prefix length, while the correction is emitted in
-the resulting native IPv4 form (AC-20; BASE-0005 AC-4).
+the resulting native IPv4 form; a canonical mapped request instead succeeds and
+uses that native form as its effective `Request` (AC-20; BASE-0005 AC-4). The
+CLI's explicit `--prefix-length 0` flag is not retained in `AllocationSpec` as
+presence metadata: it produces the same zero field as omission and is rejected
+by the strict parser, after the changed-flag check but before state access
+(AC-9, AC-11).
 
 ## Public error values
 

@@ -25,6 +25,13 @@ validation, the existing rules reject invalid selected lengths as
 canonical CIDR, `0.0.0.0/0` or `::/0`, which then follows the existing
 containment, overlap and availability rules.
 
+For the CLI, no mode flag fails the local exactly-one-flag check before the
+client opens. Explicit `--prefix-length 0` satisfies that syntactic check but
+produces an integer zero in `AllocationSpec`; the strict library boundary then
+rejects it as omitted mode before any state access. The design therefore names
+separate tests for no flags and explicit zero, both requiring exit status `2`,
+a missing-mode diagnosis, no successful output and no storage activity.
+
 Add one `[Unreleased]` breaking-change note to `CHANGELOG.md` saying host-bit
 allocation requests and omitted modes fail, naming canonical resubmission and
 explicit mode selection as migration actions and warning that the provider must

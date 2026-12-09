@@ -118,12 +118,19 @@ and avoids drift in usage/exit behavior (FR-2, FR-5; AC-8..AC-11, NFR-3).
 
 - **ASM-1**: `AllocationSpec{PrefixLength: 0}` and a zero-value `CIDR` mean no
   selected mode; an explicit `/0` CIDR remains the deliberate full-width form.
-  Reason: the two existing selector fields can express this safely without a
-  public type or document migration. Trace: FR-3, FR-4, AC-3, AC-6, AC-18.
+  At the CLI, an omitted flag fails the changed-flag check, while explicitly
+  supplying `--prefix-length 0` passes that check and is rejected as omitted
+  mode by the strict library boundary before storage is accessed. Reason: the
+  two existing selector fields express the library contract by value, and Cobra
+  exposes flag presence separately from the resulting `int`. Trace: FR-3,
+  FR-4, FR-5, AC-3, AC-6, AC-9, AC-11, AC-18; `cmd/ipam/commands.go:695-710`.
 - **ASM-2**: A canonical mapped IPv4 prefix is accepted and follows existing
   conversion to native IPv4; only loss of network-address bits is rejected.
-  Reason: AC-20 distinguishes host bits after conversion and BASE-0005 AC-4
-  requires the existing mapped representation rule. Trace: FR-2, AC-20.
+  Direct-library and CLI proof use a canonical mapped selector contained in
+  the pool and assert successful allocation using the converted native IPv4
+  CIDR, separately from the mapped host-bit rejection case. Reason: AC-20
+  distinguishes host bits after conversion and BASE-0005 AC-4 requires the
+  existing mapped representation rule. Trace: FR-2, AC-5, AC-20.
 - **ASM-3**: Host-bit rejection occurs after identity and metadata validation but
   before allocation idempotency lookup or storage reads. Reason: identity and
   metadata are independent public inputs, while preserving the explicit
@@ -173,10 +180,14 @@ rules.
 | F - Inconsistency | `canonicalAllocationRequest` serves ordinary allocation and child-pool paths, so a global design change would contradict FR-7 and AC-14. | D1/ADR-0002 scopes strict behavior to `Client.Allocate`; ASM-6 preserves pool creation. No `(proposed)` spec edit is needed. |
 | F - Inconsistency (redraft review R1) | The first draft named `allocateWithStatus` as the strict boundary without resolving that `createPoolAttempt` also uses it for the real child carve-out. | ASM-6 and ADR-0002 now define the `allowChildID` parser dispatch; plan, data model, contract, threat model and AC-14 proof pin both sides. |
 | B - Ambiguity (redraft review R2) | “Positive nonzero” in `data-model.md` could classify a negative prefix as an omitted mode instead of a selected invalid range. | ASM-8 defines every nonzero integer as selected; only zero is omission, and selected invalid values retain `ErrInvalidCIDR`. |
+| C - Underspecification (redraft review R1) | The artifacts asserted canonical mapped acceptance but named only mapped host-bit rejection, so the preserved success path was not executable as proof. | ASM-2 now names separate direct-library and CLI canonical mapped success tests, each asserting conversion to the native IPv4 CIDR, while retaining the noncanonical rejection test. |
+| C - Underspecification (redraft review R2) | The CLI contract distinguished no flags from a zero-valued direct request but did not name the explicitly supplied `--prefix-length 0` path. | ASM-1 now defines that Cobra's changed flag produces a zero-valued library selector; the CLI test requires status `2`, missing-mode text, no success output and no state access. |
+| F - Inconsistency (human review) | A request with an existing or otherwise conflicting identity must not allow state-dependent replay/conflict to hide local host-bit or selector errors. | ASM-3 and the contract keep all deterministic caller-input validation before idempotency/state access; the invalid request is diagnosed before any existing-ID read or conflict result. |
 
 The post-redraft adapted A-D/F pass found no further duplication, unresolved
 ambiguity, underspecification, constitution conflict or cross-artifact
-inconsistency. The review's two findings are resolved through ASM-6 and ASM-8;
+inconsistency. The review findings are resolved through ASM-1, ASM-2, ASM-3,
+ASM-6 and ASM-8;
 they do not require a proposed spec delta.
 
 No `(proposed)` spec edits are required.

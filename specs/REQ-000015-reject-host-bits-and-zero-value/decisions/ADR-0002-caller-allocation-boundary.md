@@ -33,7 +33,10 @@ Host-bit detection compares the submitted effective-family address with its
 mask, rather than comparing the original `netip.Prefix` text to the final
 canonical value. That distinction allows canonical mapped IPv4 to retain its
 existing conversion while a mapped value that loses host bits receives an IPv4
-masked correction.
+masked correction. Pin both branches: a canonical mapped selector contained in
+the pool must allocate successfully as native IPv4 through the direct and CLI
+entry points, while a mapped selector with effective host bits must fail with
+the single native IPv4 correction.
 
 ## Alternatives considered
 

@@ -50,9 +50,12 @@ Examples use synthetic documentation ranges:
 | `::ffff:192.0.2.129/120` | `192.0.2.0/24` |
 
 A canonical mapped IPv4 prefix has no host-bit error and follows the existing
-conversion to native IPv4. Invalid syntax, zones and mapped prefixes shorter
-than `/96` remain `ErrInvalidCIDR` under the existing canonicalization rules,
-without a masked correction unless one is well-defined.
+conversion to native IPv4. The proof covers a canonical mapped selector that
+is contained in the pool and asserts successful allocation using the converted
+native IPv4 CIDR through both direct and CLI entry points. This success case is
+separate from the mapped host-bit case above. Invalid syntax, zones and mapped
+prefixes shorter than `/96` remain `ErrInvalidCIDR` under the existing
+canonicalization rules, without a masked correction unless one is well-defined.
 
 ## Idempotency and state order
 
@@ -84,9 +87,14 @@ For host-bit input, the CLI:
 
 For omitted mode, the CLI's existing changed-flag check rejects the command
 before opening the client with status `2` and an actionable exactly-one-selector
-diagnostic. A direct Go call with neither selector fails with
-`ErrInvalidArgument` and an allocation-mode-required diagnostic. Both outcomes
-express the same rejection even though only the CLI can observe flag presence.
+diagnostic. If the operator explicitly supplies `--prefix-length 0`, the flag
+is changed and the command passes the structural check, constructs
+`AllocationSpec{PrefixLength: 0}`, opens the client and delegates to the strict
+library boundary. That path returns `ErrInvalidArgument`, so the CLI exits with
+status `2`, emits the missing-mode diagnostic, writes no successful output and
+performs no storage/state access. A direct Go call with neither selector has
+the same library outcome. The no-flag and explicit-zero cases therefore have
+separate CLI proof even though both express rejection of an omitted mode.
 
 For both selectors, selector-shape validation runs first. The command never
 produces a CIDR correction for the invalid shape and no storage operation is
