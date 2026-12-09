@@ -178,6 +178,17 @@ func (client *Client) createPoolAttempt(
 		return Pool{}, createFinished, modeErr
 	}
 
+	if spec.ParentPool == "" {
+		waiting, reservationErr := client.rootPoolReservationInProgress(ctx, spec)
+		if reservationErr != nil {
+			return Pool{}, createFinished, reservationErr
+		}
+
+		if waiting {
+			return Pool{}, createContended, errRootPoolReservationPending
+		}
+	}
+
 	incarnation, err := client.newIncarnation()
 	if err != nil {
 		return Pool{}, createFinished, &OpError{Op: "create pool", Pool: spec.ID, Err: err}
