@@ -14,10 +14,25 @@ For ordinary allocation requests, exactly one network selector is required:
 | Explicit | `CIDR` valid; `PrefixLength == 0` | The network address is already masked in its effective family. The existing canonical representation is then recorded. |
 
 Both fields selected and neither field selected return an error matching
-`ErrInvalidArgument`. Selector-shape validation precedes explicit CIDR
-canonicality validation. A full-family next allocation is represented by an
-explicit canonical `/0` CIDR; a zero `PrefixLength` is not itself a request for
-`/0`.
+`ErrInvalidArgument`. Every nonzero `PrefixLength` counts as the next selector,
+including negative and out-of-range values; once shape succeeds, those invalid
+values retain the existing `ErrInvalidCIDR` classification. Selector-shape
+validation precedes explicit CIDR canonicality validation. A full-family next
+allocation is represented by an explicit canonical `/0` CIDR; a zero
+`PrefixLength` is not itself a request for `/0`.
+
+## Shared allocation seam dispatch
+
+`Client.Allocate` calls `allocateWithStatus(..., allowChildID=false)`. At that
+branch, the strict ordinary-allocation parser enforces the request contract
+above before `allocateAttempt`. The internal child carve-out from
+`CreatePool` calls the same function with `allowChildID=true`; that branch must
+continue to call `canonicalAllocationRequest`, preserving the existing masking
+and zero-value next-request behavior. `validatePoolSpec` and `poolMatchesSpec`
+also continue to use `canonicalAllocationRequest` for child-pool validation and
+replay. The boolean dispatch is part of the design contract, not an incidental
+implementation choice, because the two public products deliberately have
+different behavior (FR-7, AC-13, AC-14).
 
 ## Explicit CIDR correction
 

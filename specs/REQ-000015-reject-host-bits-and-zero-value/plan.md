@@ -7,15 +7,18 @@
 
 ## Summary
 
-Add a strict caller-request boundary for allocation only. It rejects an invalid
-selector shape before parsing a CIDR, rejects an explicit CIDR whose host bits
-would be removed, and suggests the exact masked network. The check runs before
-pool-state idempotency and selection, so rejected requests do not change
-allocation or release state. `ipam alloc create` continues to pass parsed input
-to the library and inherits the same error category and correction; the existing
-CLI mapping keeps usage exit status `2`. Existing child-pool creation and stored
-document decoding retain their canonicalizing behavior. This satisfies
-AC-1..AC-20 and NFR-1..NFR-4 without changing storage or document schemas.
+Add a strict caller-request boundary for allocation only. At the shared
+`allocateWithStatus` seam, ordinary `Client.Allocate` requests use strict
+validation, while the `allowChildID=true` child-carve-out path dispatches to the
+existing canonical parser. Strict validation rejects an invalid selector shape
+before parsing a CIDR, rejects an explicit CIDR whose host bits would be
+removed, and suggests the exact masked network. The check runs before pool-state
+idempotency and selection, so rejected requests do not change allocation or
+release state. `ipam alloc create` continues to pass parsed input to the library
+and inherits the same error category and correction; the existing CLI mapping
+keeps usage exit status `2`. Child-pool creation, replay and stored-document
+decoding retain their canonicalizing behavior. This satisfies AC-1..AC-20 and
+NFR-1..NFR-4 without changing storage or document schemas.
 
 ## Technical context
 
@@ -54,13 +57,13 @@ replay, release state, existing placement and policy, and provider compatibility
 
 | Evidence | Pattern relied on | Trace |
 | --- | --- | --- |
-| `allocation.go:25-104`, `Client.Allocate` / `allocateWithStatus` | Public allocation validation happens before the pool lock and before `allocateAttempt`; keep the strict boundary there so every rejection precedes idempotency and CAS. | FR-1, FR-2, FR-3, FR-6, AC-1..AC-3, AC-7, AC-12, NFR-1 |
-| `allocation.go:723-741`, `canonicalAllocationRequest` | This helper currently interprets `PrefixLength == 0` as next `/0` and calls `canonicalNetPrefix`, which masks host bits. Do not change its output for internal child-pool canonicalization; add a strict caller policy at the public boundary. | FR-1..FR-4, FR-7, AC-6, AC-13, AC-14, AC-18 |
+| `allocation.go:25-104`, `Client.Allocate` / `allocateWithStatus` | `Client.Allocate` passes `allowChildID=false`; `createPoolAttempt` passes `true`. Dispatch there: ordinary calls use strict parsing, while child carve-outs use the existing canonical helper. Both paths run before the pool lock and before `allocateAttempt`. | FR-1, FR-2, FR-3, FR-6, AC-1..AC-3, AC-7, AC-12, AC-14, NFR-1 |
+| `allocation.go:723-741`, `canonicalAllocationRequest` | This helper currently interprets `PrefixLength == 0` as next `/0` and calls `canonicalNetPrefix`, which masks host bits. Preserve it for internal child-pool creation and replay; do not replace it globally with the strict caller parser. | FR-1..FR-4, FR-7, AC-6, AC-13, AC-14, AC-18 |
 | `canonical.go:23-51`, `canonicalPrefix` / `canonicalNetPrefix` | Reuse the canonical representation, mapped-IPv4 conversion and masking rules, but compare before applying the canonical result for a caller allocation. | FR-2, FR-5, AC-1, AC-2, AC-16, AC-20, NFR-2 |
 | `allocation.go:109-147`, `allocateAttempt` | Existing-ID replay reads state only after boundary validation. Preserve canonical-request idempotency and reject invalid retries before `requestsEqual`. | FR-5, FR-6, AC-7, AC-19 |
 | `cmd/ipam/commands.go:668-731`, `allocCreateCommand` | CLI already requires exactly one changed flag, parses an explicit CIDR, and delegates to `Client.Allocate`; preserve this single validation owner. | FR-5, AC-8..AC-11, AC-17 |
 | `cmd/ipam/main.go:111-133`, `exitCode` | `ErrInvalidCIDR` and `ErrInvalidArgument` already map to usage status `2`; no exit-code change is required. | AC-8..AC-11, NFR-3 |
-| `pool.go:775-814` and `pool.go:842-856`, `validatePoolSpec` / `poolMatchesSpec` | Child-pool requests and replay intentionally use the existing canonical helper. Preserve their host-bit and mode behavior because pool creation is explicitly out of scope. | FR-7, AC-13, AC-14 |
+| `pool.go:219-228`, `pool.go:775-814` and `pool.go:842-856`, `createPoolAttempt` / `validatePoolSpec` / `poolMatchesSpec` | Child creation calls `allocateWithStatus(..., allowChildID=true)` and child validation/replay call `canonicalAllocationRequest`. The boolean dispatch must preserve masking and zero-value request semantics on all three paths. | FR-7, AC-13, AC-14 |
 | `errors.go:17-42`, public sentinels and `OpError` | Wrap `ErrInvalidCIDR` and `ErrInvalidArgument` so direct callers can use `errors.Is`; keep the operation/pool/allocation context. | FR-2, FR-5, AC-1..AC-3, AC-8, AC-9 |
 | `client_test.go:206-251` and `cmd/ipam/main_test.go:1083-1160` | Extend existing allocation/idempotency and CLI validation suites rather than creating a parallel test style. | AC-1..AC-12, AC-19, NFR-1..NFR-3 |
 | `specs/BASE-0003-allocations/spec.md:40-68` and `specs/BASE-0005-input-validation/spec.md:23-58` | The allocation baseline's deprecated masked replay and zero-value `/0` interpretation are superseded for caller allocations; pool canonicalization remains intact. | FR-7, AC-5..AC-7, AC-13, AC-14 |
@@ -70,8 +73,8 @@ replay, release state, existing placement and policy, and provider compatibility
 
 | Component | Repo | Responsibility | Acceptance criteria / constraint |
 | --- | --- | --- | --- |
-| Strict caller request parser | appvia/ipam | Determine exactly one allocation mode, distinguish explicit host bits from canonical input, produce the canonical request, and preserve wrapped sentinels. | FR-1..FR-4, AC-1..AC-9, AC-16..AC-20, NFR-1..NFR-3 |
-| Public allocation boundary | appvia/ipam | Invoke strict parsing before identity replay, pool-state reads and CAS; leave generated-ID, metadata and normal selection behavior intact. | FR-5, FR-6, AC-7, AC-12, AC-19 |
+| Strict caller request parser | appvia/ipam | Determine exactly one ordinary allocation mode, treat every nonzero prefix as selected, distinguish explicit host bits from canonical input, produce the canonical request, and preserve wrapped sentinels. | FR-1..FR-4, AC-1..AC-9, AC-16..AC-20, NFR-1..NFR-3 |
+| Public allocation boundary | appvia/ipam | In `allocateWithStatus`, dispatch `allowChildID=false` to strict parsing and `allowChildID=true` to `canonicalAllocationRequest`, before identity replay, pool-state reads and CAS; leave generated-ID, metadata and normal selection behavior intact. | FR-5, FR-6, FR-7, AC-7, AC-12, AC-14, AC-19 |
 | CLI allocation delegation | appvia/ipam | Preserve exactly-one-flag validation, delegate valid syntax to the strict library boundary, and display the resulting actionable error with status `2`. | FR-5, AC-8..AC-11, AC-17, NFR-3 |
 | Regression suite | appvia/ipam | Cover IPv4, IPv6, mapped IPv4, shape, omission, full-width, replay and no-write/state-preservation paths through library and CLI. | AC-1..AC-20, NFR-1..NFR-3 |
 | Release guidance | appvia/ipam | Add the breaking behavior, migration actions and provider-compatible release warning to `CHANGELOG.md`. | FR-8, AC-15, NFR-4 |
@@ -82,10 +85,14 @@ replay, release state, existing placement and policy, and provider compatibility
    and invalid `CIDR` values represent no selected next-available mode; an
    explicit full-family range is selected through `CIDR` (`0.0.0.0/0` or `::/0`)
    (FR-3, FR-4; AC-3, AC-6, AC-18).
-2. Validate selector shape first: a valid explicit `CIDR` plus nonzero
-   `PrefixLength` is `ErrInvalidArgument`; neither a valid explicit `CIDR` nor
-   a nonzero `PrefixLength` is also `ErrInvalidArgument`. Do not inspect or
-   normalize the CIDR after the shape failure (AC-3, AC-9, AC-17).
+2. For an ordinary `Client.Allocate` request, validate selector shape first: a
+   valid explicit `CIDR` plus any nonzero `PrefixLength` is
+   `ErrInvalidArgument`; neither a valid explicit `CIDR` nor a nonzero
+   `PrefixLength` is also `ErrInvalidArgument`. Every nonzero value is a
+   selected next mode; after shape succeeds, negative or family/out-of-range
+   values retain existing `ErrInvalidCIDR` classification. Do not inspect or
+   normalize the CIDR after a shape failure (AC-3, AC-9, AC-17; BASE-0003
+   AC-17).
 3. For an explicit request, derive its canonical representation with the
    existing `canonicalNetPrefix` rules. Determine host-bit loss in the request's
    effective address family: native IPv4/IPv6 compares the original prefix to
@@ -101,20 +108,27 @@ replay, release state, existing placement and policy, and provider compatibility
    Existing explicit and next-request idempotency, containment, overlap,
    cooldown, retry and CAS behavior then continue unchanged (AC-4, AC-5,
    AC-18, AC-19).
-6. The CLI keeps its exact-one-changed-flag check before opening the client.
+6. The shared parser dispatch is explicit: `Client.Allocate` reaches
+   `allocateWithStatus(..., false)` and uses the strict parser, while child-pool
+   `createPoolAttempt` reaches `allocateWithStatus(..., true)` and continues to
+   call `canonicalAllocationRequest`. Child validation and replay use that same
+   legacy helper directly. This distinction prevents strict ordinary-allocation
+   semantics from leaking into pool lifecycle behavior (FR-7, AC-13, AC-14).
+7. The CLI keeps its exact-one-changed-flag check before opening the client.
    For syntactically valid host-bit input it calls `Client.Allocate` and passes
    through the resulting `OpError`, giving the library and CLI the same
    correction and the existing `2` exit status (AC-8..AC-11, AC-17, NFR-3).
 
 ## Child-pool and stored-document boundary
 
-The strict caller request parser is not substituted for the helper used by
-`validatePoolSpec` or child-pool replay. Those paths keep accepting and
-canonicalizing child-pool requests exactly as before. Document decoding and
-stored-record validation also remain unchanged. This is a deliberate boundary,
-not a second public allocation policy: only `Client.Allocate` creates an
-ordinary caller allocation, while child-pool creation is part of pool lifecycle
-(FR-7, AC-13, AC-14; spec out of scope).
+The parser dispatch is the public/internal boundary. `Client.Allocate` supplies
+`allowChildID=false` and uses strict semantics. The internal child carve-out in
+`createPoolAttempt` supplies `allowChildID=true`, so `allocateWithStatus` keeps
+using `canonicalAllocationRequest`; `validatePoolSpec` and `poolMatchesSpec`
+also keep calling that helper for child validation and replay. These paths keep
+accepting and canonicalizing child-pool requests exactly as before. Document
+decoding and stored-record validation also remain unchanged (FR-7, AC-13,
+AC-14; spec out of scope).
 
 ## Contracts
 
@@ -163,7 +177,8 @@ These are proposed proof names; this design does not claim they have run.
 | AC-9, AC-11 | test | `TestAllocCreateAC9AndAC11MissingMode`; CLI status `2`, missing-mode diagnosis and no successful result. |
 | AC-12, NFR-1 | test | `TestAllocateAC12RejectedRequestsPreserveState`; compare allocation and release views before and after library host-bit and omission failures. |
 | AC-13 | test | Existing document-codec/read suites remain unchanged and a `TestAllocateAC13DoesNotChangeStoredReads` regression fixture reads the historically accepted shape. No read policy is edited. |
-| AC-14 | test | Existing pool-creation canonicalization tests, supplemented by `TestPoolCreateAC14StillMasksHostBits`, proving the new strict helper is not used by root or child pool creation. |
+| AC-14 | test | `TestPoolCreateAC14StillMasksHostBits` covers root creation; `TestCreatePoolAC14ChildCarveOutAndReplayStillUseCanonicalRequest` covers a child host-bit carve-out and same-spec replay, proving the `allowChildID=true` branch and `poolMatchesSpec` retain masking. |
+| BASE-0003 AC-17 (retained constraint) | test | `TestAllocateRetainsSelectedInvalidPrefixClassification`; negative and otherwise out-of-range nonzero lengths remain selected and match `ErrInvalidCIDR`, while an actually omitted selector matches `ErrInvalidArgument`. |
 | AC-15, NFR-4 | review | G3 reviewer reads `CHANGELOG.md` against AC-15: host-bit/mode rejection, canonical/explicit migration actions and provider-compatible breaking-release warning. CI lint checks Markdown structure and links, not wording. |
 | NFR-2 | test | The AC-1, AC-2 and AC-20 tests count and compare the one masked network named by each host-bit error. |
 | NFR-3 | test | `TestLibraryValidationErrorsExitTwo` and the named CLI cases exercise 100% of table entries for the two sentinel/exit pairs. |
@@ -172,7 +187,7 @@ These are proposed proof names; this design does not claim they have run.
 
 | Risk | Likelihood | Impact | Mitigation |
 | --- | --- | --- | --- |
-| Strict validation is accidentally reused by child-pool creation | Low | Medium | Keep the strict policy on the public `Client.Allocate` call and pin AC-14 with regression coverage. |
+| Strict validation is accidentally reused by child-pool creation | Low | Medium | Dispatch on `allowChildID` inside the shared `allocateWithStatus` seam: false uses strict parsing, true and direct child validation/replay keep `canonicalAllocationRequest`; pin root, child create and child replay under AC-14. |
 | A mapped-address comparison converts before checking host-bit loss | Low | Medium | Test mapped noncanonical and mapped canonical input separately; derive correction in native IPv4 after prefix adjustment. |
 | Callers use `PrefixLength: 0` intentionally for `/0` | Medium | Medium | Error names the required mode; release note gives the explicit `/0` CIDR migration. |
 | Library and CLI diagnoses diverge | Low | Low | CLI delegates syntactically parsed explicit ranges to the library and tests the same correction string. |

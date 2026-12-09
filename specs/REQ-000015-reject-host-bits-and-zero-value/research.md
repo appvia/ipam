@@ -7,11 +7,11 @@
 
 | Evidence | Pattern and consequence | Trace |
 | --- | --- | --- |
-| `allocation.go:25-104` `Client.Allocate`, `allocateWithStatus` | Validate pool identity, allocation ID, metadata and request before pool locking and `allocateAttempt`. Add strict caller request validation here before state is read. | FR-1..FR-6, AC-1..AC-3, AC-7, AC-12, NFR-1 |
+| `allocation.go:25-104` `Client.Allocate`, `allocateWithStatus` | Validate identity, metadata and request before pool locking and `allocateAttempt`. `Client.Allocate` passes `allowChildID=false`; the shared function must dispatch that branch to strict validation while preserving true/child canonicalization. | FR-1..FR-7, AC-1..AC-3, AC-7, AC-12, AC-14, NFR-1 |
 | `allocation.go:109-219` `allocateAttempt` | Existing-ID replay, request selection and the successful storage write occur after the caller request parser. The strict check can reject before idempotency, policy or mutation. | FR-5, FR-6, AC-7, AC-12, AC-19 |
 | `allocation.go:723-741` `canonicalAllocationRequest` | Current code treats zero as a next `/0`, masks explicit CIDRs and is also used by child-pool validation/replay. Changing it globally would violate pool-creation scope. | FR-1, FR-3, FR-7, AC-3, AC-6, AC-13, AC-14 |
 | `canonical.go:23-51` `canonicalNetPrefix` | One canonicalization owner handles mapped IPv4, zones, malformed prefixes and masking. Strict allocation validation must reuse it without masking caller error away. | FR-1, FR-2, AC-1, AC-2, AC-20, NFR-2 |
-| `pool.go:775-814`, `pool.go:842-856` | Child-pool request checks and idempotent replay depend on the old canonical request helper and remain outside this allocation-only change. | FR-7, AC-14 |
+| `pool.go:219-228`, `pool.go:775-814`, `pool.go:842-856` | Child carve-out calls `allocateWithStatus(..., true)`; child request validation and replay also depend on the old canonical helper. All three remain outside the strict ordinary-allocation policy. | FR-7, AC-14 |
 | `cmd/ipam/commands.go:668-731` `allocCreateCommand` | Exactly-one flag is already enforced from Cobra's `Changed` state. A syntactically valid CIDR can flow unchanged to the library, so no duplicate host-bit validator is needed. | FR-5, AC-8..AC-11, AC-17 |
 | `cmd/ipam/main.go:111-133` `exitCode` | Both required sentinel categories already map to exit `2`; the public category can remain stable. | NFR-3, AC-8, AC-9 |
 | `client_test.go:206-251`, `cmd/ipam/main_test.go:1083-1160` | Existing tests establish canonical replay and direct/CLI error mapping. Add focused table cases there and preserve unrelated scenarios. | AC-1..AC-12, AC-19, AC-20 |
@@ -23,9 +23,11 @@
 
 ### D1 - Strict validation belongs to the ordinary allocation boundary
 
-**Decision**: `Client.Allocate` uses a strict caller request parser. Child-pool
-creation continues to use the existing canonical parser, as do stored request
-decoders and validators.
+**Decision**: `Client.Allocate` uses a strict caller request parser. In the
+shared `allocateWithStatus` seam, `allowChildID=false` selects that parser and
+`allowChildID=true` selects `canonicalAllocationRequest`. Child-pool creation,
+validation and replay therefore continue to use the existing canonical parser,
+as do stored request decoders and validators.
 
 **Rationale**: The two input contracts are intentionally different. The spec
 rejects ambiguous caller allocation requests but requires existing pool creation
@@ -34,9 +36,10 @@ would silently expand scope (FR-7; AC-13, AC-14).
 
 **Alternatives considered**:
 
-- Change `canonicalAllocationRequest` globally: rejected because child-pool
-  creation would start rejecting host bits and the request semantics would no
-  longer remain unchanged (AC-14).
+- Change `canonicalAllocationRequest` globally, or put strict parsing
+  unconditionally in `allocateWithStatus`: rejected because
+  `createPoolAttempt` uses the shared seam for its actual child carve-out and
+  would start rejecting host bits despite AC-14.
 - Duplicate full parsing in the library and CLI: rejected because the same
   input could receive different correction or error categories; the CLI already
   delegates valid syntax to the library (FR-5; AC-8, AC-9).
@@ -71,10 +74,12 @@ required unmapped IPv4 correction (AC-2, AC-20; BASE-0005 AC-4).
 
 ### D3 - Make selector presence explicit with the existing fields
 
-**Decision**: A valid `CIDR` selects explicit mode. A nonzero `PrefixLength`
-selects next-available mode. Both or neither selects `ErrInvalidArgument`; zero
-does not select a next `/0`. Deliberate `/0` requests use `0.0.0.0/0` or `::/0`
-as an explicit CIDR.
+**Decision**: A valid `CIDR` selects explicit mode. Every nonzero
+`PrefixLength`, including a negative or out-of-range value, selects
+next-available mode. Both or neither selects `ErrInvalidArgument`; zero does not
+select a next `/0`. Once a nonzero next selector has passed shape validation,
+an invalid value fails as `ErrInvalidCIDR` under the existing length rules.
+Deliberate `/0` requests use `0.0.0.0/0` or `::/0` as an explicit CIDR.
 
 **Rationale**: `AllocationSpec` already has two selector fields and the spec
 requires a deliberate full-width mode without adding a wire or public type
@@ -132,10 +137,14 @@ and avoids drift in usage/exit behavior (FR-2, FR-5; AC-8..AC-11, NFR-3).
   status and run first. Reason: the CLI already reports its exactly-one-selector
   error before parsing `--cidr`, and AC-17 explicitly requires that ordering.
   Trace: `cmd/ipam/commands.go:695-710`, AC-17.
-- **ASM-6**: Child-pool creation remains on existing canonicalization semantics,
-  including mapped conversion and masking. Reason: FR-7 and AC-14 leave pool
-  creation unchanged even though child creation uses the same shared lower-level
-  request type. Trace: `pool.go:775-814`, `pool.go:842-856`.
+- **ASM-6**: Child-pool creation, validation and replay remain on existing
+  canonicalization semantics, including mapped conversion and masking. The
+  shared lower-level seam dispatches `allowChildID=true` to
+  `canonicalAllocationRequest`, while ordinary `Client.Allocate` uses false and
+  strict validation. Reason: FR-7 and AC-14 leave pool creation unchanged even
+  though the child carve-out uses the shared function. Trace:
+  `allocation.go:44`, `pool.go:219-228`, `pool.go:775-814`,
+  `pool.go:842-856`.
 - **ASM-7**: One `CHANGELOG.md` `[Unreleased]` entry is sufficient release
   migration documentation; README examples remain valid because they already
   use canonical explicit CIDRs and nonzero lengths. Reason: the spec's
@@ -162,6 +171,13 @@ rules.
 | C - Underspecification | The artifacts did not initially state what happens when a mapped prefix converts to valid native IPv4 with no host bits. | ASM-2 accepts that established canonical conversion and rejects only host-bit loss. |
 | D - Constitution | No conflict. Input is checked at the boundary, all behavior has named proof, the existing exact-pinned stack remains, CLI accessibility is unchanged and no real data or secret path is added. | Recorded in the plan Constitution Check with no exceptions. |
 | F - Inconsistency | `canonicalAllocationRequest` serves ordinary allocation and child-pool paths, so a global design change would contradict FR-7 and AC-14. | D1/ADR-0002 scopes strict behavior to `Client.Allocate`; ASM-6 preserves pool creation. No `(proposed)` spec edit is needed. |
+| F - Inconsistency (redraft review R1) | The first draft named `allocateWithStatus` as the strict boundary without resolving that `createPoolAttempt` also uses it for the real child carve-out. | ASM-6 and ADR-0002 now define the `allowChildID` parser dispatch; plan, data model, contract, threat model and AC-14 proof pin both sides. |
+| B - Ambiguity (redraft review R2) | “Positive nonzero” in `data-model.md` could classify a negative prefix as an omitted mode instead of a selected invalid range. | ASM-8 defines every nonzero integer as selected; only zero is omission, and selected invalid values retain `ErrInvalidCIDR`. |
+
+The post-redraft adapted A-D/F pass found no further duplication, unresolved
+ambiguity, underspecification, constitution conflict or cross-artifact
+inconsistency. The review's two findings are resolved through ASM-6 and ASM-8;
+they do not require a proposed spec delta.
 
 No `(proposed)` spec edits are required.
 

@@ -11,7 +11,7 @@ No persisted schema changes. The change narrows which caller-side
 | Field | Current Go shape | Caller-allocation rule | Trace |
 | --- | --- | --- | --- |
 | `CIDR` | `netip.Prefix`; zero value is invalid | When valid, selects explicit mode. Native or mapped input may be represented by the existing canonical result only if masking would not change the submitted network address. | FR-1, FR-2, FR-4, AC-1, AC-2, AC-5, AC-6, AC-20 |
-| `PrefixLength` | `int` | A nonzero positive value selects next-available mode. It must be valid for the pool family and existing allocator rules. Zero means no next mode was selected. | FR-3, FR-4, AC-3, AC-4, AC-6, AC-17, AC-18 |
+| `PrefixLength` | `int` | Every nonzero value selects next-available mode. Positive valid values proceed to existing family and pool-range checks; negative or other out-of-range values remain selected and fail as `ErrInvalidCIDR`, not as omitted mode. Zero means no next mode was selected. | FR-3, FR-4, AC-3, AC-4, AC-6, AC-17, AC-18 |
 | Selector shape | Derived from the two fields | Exactly one selector must be selected. Both or neither returns `ErrInvalidArgument` before CIDR canonicality is considered. | FR-3, FR-5, AC-3, AC-9, AC-17 |
 | Corrected range | Error-time derived `netip.Prefix` | Exactly one masked network string. It is a suggestion only and is never applied to the failed request. | FR-1, FR-2, AC-1, AC-2, AC-16, AC-20, NFR-2 |
 
@@ -23,26 +23,30 @@ No persisted schema changes. The change narrows which caller-side
 | `Allocation` | ID, pool, request, CIDR, metadata and creation time are written only after validation and a successful CAS. Rejected requests do not alter it. | FR-6, AC-12, NFR-1 |
 | Allocation-state `released` records | Rejected requests do not prune, add or mutate release/cooldown records because strict validation precedes `allocateAttempt`. | FR-6, AC-12, NFR-1 |
 | Pool and stored document records | Their decoding, normalization and schema behavior do not change. Historical noncanonical caller representations in storage remain governed by existing rules. | FR-7, AC-13, AC-14 |
-| Child-pool request | Pool lifecycle continues to use the existing canonical parser and may mask an explicit child range exactly as before. | FR-7, AC-14 |
+| Child-pool request | Pool lifecycle continues to use the existing canonical parser and may mask an explicit child range exactly as before. Child creation reaches the shared allocation seam with `allowChildID=true`; child validation and replay call the legacy parser directly. | FR-7, AC-14 |
 
 ## Validation state flow
 
 ```text
 caller AllocationSpec
   -> public operation/id/metadata validation
-  -> selector-shape validation
-       -> both/neither: ErrInvalidArgument
-  -> strict explicit canonicality or next-length syntax validation
-       -> host bits: ErrInvalidCIDR + one masked correction
+  -> shared allocation parser dispatch
+       -> allowChildID=false: strict ordinary parser
+            -> selector shape: both/neither => ErrInvalidArgument
+            -> selected explicit/next request validation
+                 -> host bits or invalid selected length:
+                    ErrInvalidCIDR + one masked correction where defined
+       -> allowChildID=true: canonicalAllocationRequest
   -> canonical Request
   -> existing-ID replay / pool read / placement / policy / CAS
 ```
 
 The strict parser does not mutate its input or return a partially corrected
 request. It either produces the ordinary canonical `Request` or returns an
-error. For mapped IPv4, host-bit detection runs after unmapping and adjusting
-the prefix length, while the correction is emitted in the resulting native IPv4
-form (AC-20; BASE-0005 AC-4).
+error. Every nonzero `PrefixLength`, including an invalid value, counts as the
+next selector being present. For mapped IPv4, host-bit detection runs after
+unmapping and adjusting the prefix length, while the correction is emitted in
+the resulting native IPv4 form (AC-20; BASE-0005 AC-4).
 
 ## Public error values
 
@@ -51,7 +55,7 @@ form (AC-20; BASE-0005 AC-4).
 | Neither explicit CIDR nor nonzero prefix length | `ErrInvalidArgument` | Identifies that an allocation mode is required. |
 | Both selectors | `ErrInvalidArgument` | Identifies that the selectors are mutually exclusive. |
 | Explicit network address has host bits | `ErrInvalidCIDR` | Names the submitted range and exactly one canonical masked network to use deliberately. |
-| Invalid CIDR family/shape or out-of-range next length under existing rules | `ErrInvalidCIDR` | Existing reason plus operation/pool/allocation context. |
+| Invalid CIDR family/shape or negative/out-of-range nonzero next length under existing rules | `ErrInvalidCIDR` | The nonzero value is a selected mode; existing validation reason plus operation/pool/allocation context. |
 
 Every library value remains compatible with `errors.Is`. CLI errors keep the
 same text and map to exit status `2` under `main.go:exitCode` (AC-8, AC-9,

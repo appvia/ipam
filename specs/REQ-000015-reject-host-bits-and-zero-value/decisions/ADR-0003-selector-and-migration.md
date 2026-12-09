@@ -18,10 +18,12 @@ interpret zero differently.
 ## Decision
 
 Treat invalid `CIDR` plus `PrefixLength == 0` as no selected mode and return
-`ErrInvalidArgument`. Require a nonzero prefix length for next-available mode.
-Represent deliberate full-family allocation by an explicit canonical CIDR,
-`0.0.0.0/0` or `::/0`, which then follows the existing containment, overlap and
-availability rules.
+`ErrInvalidArgument`. Every nonzero prefix length, including a negative or
+otherwise out-of-range value, selects next-available mode; after shape
+validation, the existing rules reject invalid selected lengths as
+`ErrInvalidCIDR`. Represent deliberate full-family allocation by an explicit
+canonical CIDR, `0.0.0.0/0` or `::/0`, which then follows the existing
+containment, overlap and availability rules.
 
 Add one `[Unreleased]` breaking-change note to `CHANGELOG.md` saying host-bit
 allocation requests and omitted modes fail, naming canonical resubmission and
@@ -44,6 +46,7 @@ already select one mode and use canonical ranges.
 
 Callers relying on a zero-valued `AllocationSpec` must select a mode. Callers
 intending `/0` change to an explicit canonical `/0`; no stored data migrates.
-Release coordination must keep the library, CLI and dependent provider
-compatible even though the provider's own CIDR validator already rejects host
-bits.
+Selected invalid prefix lengths retain their established error category rather
+than becoming missing-mode errors. Release coordination must keep the library,
+CLI and dependent provider compatible even though the provider's own CIDR
+validator already rejects host bits.

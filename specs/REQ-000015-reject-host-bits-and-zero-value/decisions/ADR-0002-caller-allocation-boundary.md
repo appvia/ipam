@@ -11,18 +11,23 @@ ordinary allocation and by child-pool request validation and replay. Root and
 child pool creation are explicitly unchanged by this requirement, and stored
 documents retain their historical read behavior.
 
-`allocateWithStatus` is the public ordinary-allocation boundary. It already
-builds the canonical request before locking, reading state, replaying an ID,
-selecting a range or writing a document. A strict policy can therefore run there
-without adding a second storage or idempotency path.
+`allocateWithStatus` is shared by the public ordinary-allocation path and the
+internal child carve-out. `Client.Allocate` enters with `allowChildID=false`;
+`createPoolAttempt` enters with `true` after child validation has also used the
+legacy helper. The function already builds the request before locking, reading
+state, replaying an ID, selecting a range or writing a document. A parser
+dispatch can therefore preserve both contracts without adding a second storage
+or idempotency path.
 
 ## Decision
 
-Introduce a strict caller-request validation path used by `Client.Allocate`.
-It validates selector shape, rejects network-address masking, and returns the
-same canonical `Request` for accepted input. Preserve the existing canonical
-helper for child-pool validation/replay and do not use strict caller semantics
-in document decoding or record validation.
+Inside `allocateWithStatus`, dispatch on `allowChildID`: when false,
+`Client.Allocate` uses a strict caller-request parser that validates selector
+shape, rejects network-address masking, and returns the same canonical
+`Request` for accepted input; when true, the internal child carve-out continues
+to call `canonicalAllocationRequest`. Preserve that canonical helper for
+`validatePoolSpec` and `poolMatchesSpec` as well, and do not use strict caller
+semantics in document decoding or record validation.
 
 Host-bit detection compares the submitted effective-family address with its
 mask, rather than comparing the original `netip.Prefix` text to the final
@@ -33,7 +38,11 @@ masked correction.
 ## Alternatives considered
 
 - Make `canonicalAllocationRequest` strict globally: rejected because it changes
-  child-pool creation and idempotency outside scope (AC-13, AC-14).
+  child-pool creation and replay outside scope (AC-13, AC-14).
+- Put strict behavior unconditionally inside `allocateWithStatus`: rejected
+  because `createPoolAttempt` uses that same function with `allowChildID=true`
+  for the actual child carve-out, so it would still reject child host bits
+  despite FR-7 and AC-14.
 - Canonicalize silently and continue: rejected because it is the unsafe behavior
   this requirement removes (AC-1, AC-2, AC-20).
 - Place the check only in `allocateAttempt`: rejected because idempotency can
@@ -46,5 +55,7 @@ masked correction.
 
 Ordinary allocation input becomes breakingly strict while internal child-pool and
 stored-document behavior stays stable. The strict parser runs before any
-allocation-state mutation and before replay. Future public allocation entry
-points must delegate to this boundary rather than duplicating validation.
+allocation-state mutation and before replay. The shared seam has an explicit
+branch whose child side remains pinned by creation and replay regression proof.
+Future public allocation entry points must delegate to the false/ordinary
+boundary rather than duplicating validation.
