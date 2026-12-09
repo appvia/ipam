@@ -73,7 +73,7 @@ Centrality unmeasured (gopls not used); roles from source.
 ```bash
 make build              # go build -ldflags "-X main.version=$(VERSION)" -o ipam ./cmd/ipam
 make test               # go test ./... -count=1 -race -timeout 20m
-make test-integration   # go test -tags integration ./... -count=1 (needs emulators/env)
+make test-integration   # emulator tests only: ./storage/azblob, ./storage/s3, cmd/ipam TestDoctor{Azurite,S3Emulator} (needs emulators/env)
 make lint               # golangci-lint run + scripts/license-headers.sh --check
 make license-headers    # add missing Copyright/SPDX headers to tracked files (.go .sh .tf .yml .yaml .toml Makefile .gitignore)
 make test-scripts       # scenario tests for scripts/license-headers.sh

@@ -12,8 +12,12 @@ build:
 test:
 	go test ./... -count=1 -race -timeout 20m
 
+# Emulator-backed tests only: the unit suite runs in `make test`, so a unit-test
+# flake can't fail this target. Each integration test skips itself without its
+# IPAM_TEST_* / AZURE_STORAGE_CONNECTION_STRING variables.
 test-integration:
-	go test -tags integration ./... -count=1
+	go test -tags integration ./storage/azblob ./storage/s3 -count=1 $(TEST_FLAGS)
+	go test -tags integration ./cmd/ipam -run '^TestDoctor(Azurite|S3Emulator)$$' -count=1 $(TEST_FLAGS)
 
 lint:
 	golangci-lint run

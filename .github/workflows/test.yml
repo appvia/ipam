@@ -98,4 +98,4 @@ jobs:
               -u IPAM_TEST_S3_SKIP_CONDITIONAL_DELETE \
               -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_REGION \
               make test-integration
-          go test -tags integration ./storage/azblob ./storage/s3 -count=1 -v
+          make test-integration TEST_FLAGS=-v
