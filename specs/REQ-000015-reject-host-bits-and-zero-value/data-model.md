@@ -28,28 +28,34 @@ No persisted schema changes. The change narrows which caller-side
 ## Validation state flow
 
 ```text
-caller AllocationSpec
-  -> public operation/id/metadata validation
-  -> shared allocation parser dispatch
-       -> allowChildID=false: strict ordinary parser
-            -> selector shape: both/neither => ErrInvalidArgument
-            -> selected explicit/next request validation
-                 -> host bits or invalid selected length:
-                    ErrInvalidCIDR + one masked correction where defined
-       -> allowChildID=true: canonicalAllocationRequest
+ordinary Client.Allocate
+  -> independent pool/ID/metadata/request checks
+       -> strict selector shape: both/neither => ErrInvalidArgument
+       -> selected explicit/next request validation
+            -> host bits or invalid selected length:
+               ErrInvalidCIDR + one masked correction where defined
+  -> local failures, if any, joined in one OpError
   -> canonical Request
   -> existing-ID replay / pool read / placement / policy / CAS
+
+child pool carve-out (allowChildID=true)
+  -> existing validation + canonicalAllocationRequest
+  -> canonical Request
+  -> existing child replay / pool read / placement / policy / CAS
 ```
 
-The strict parser does not mutate its input or return a partially corrected
-request. It either produces the ordinary canonical `Request` or returns an
-error. Every nonzero `PrefixLength`, including an invalid value, counts as the
-next selector being present. For mapped IPv4, host-bit detection runs after
-unmapping and adjusting the prefix length, while the correction is emitted in
-the resulting native IPv4 form; a canonical mapped request instead succeeds and
-uses that native form as its effective `Request` (AC-20; BASE-0005 AC-4). The
-CLI's explicit `--prefix-length 0` flag is not retained in `AllocationSpec` as
-presence metadata: it produces the same zero field as omission and is rejected
+The ordinary boundary runs all independent local checks even when one fails and
+joins every cause in deterministic field order: pool ID, allocation ID and
+reserved-ID policy, metadata, then request. The strict request parser itself
+does not mutate its input or return a partially corrected request; it either
+produces the ordinary canonical `Request` or returns its highest-precedence
+request error. Every nonzero `PrefixLength`, including an invalid value, counts
+as the next selector being present. For mapped IPv4, host-bit detection runs
+after unmapping and adjusting the prefix length, while the correction is emitted
+in the resulting native IPv4 form; a canonical mapped request instead succeeds
+and uses that native form as its effective `Request` (AC-20; BASE-0005 AC-4).
+The CLI's explicit `--prefix-length 0` flag is not retained in `AllocationSpec`
+as presence metadata: it produces the same zero field as omission and is rejected
 by the strict parser, after the changed-flag check but before state access
 (AC-9, AC-11).
 
@@ -61,6 +67,7 @@ by the strict parser, after the changed-flag check but before state access
 | Both selectors | `ErrInvalidArgument` | Identifies that the selectors are mutually exclusive. |
 | Explicit network address has host bits | `ErrInvalidCIDR` | Names the submitted range and exactly one canonical masked network to use deliberately. |
 | Invalid CIDR family/shape or negative/out-of-range nonzero next length under existing rules | `ErrInvalidCIDR` | The nonzero value is a selected mode; existing validation reason plus operation/pool/allocation context. |
+| Two or more independent local validation failures | One joined `OpError` | Every applicable field-specific diagnosis is retained in deterministic order. `errors.Is` matches every contained sentinel; no state-derived existing-ID conflict is added. |
 
 Every library value remains compatible with `errors.Is`. CLI errors keep the
 same text and map to exit status `2` under `main.go:exitCode` (AC-8, AC-9,
@@ -68,7 +75,8 @@ NFR-3).
 
 ## State consistency
 
-- Strict failures happen before `readPoolStateWithKey`, so no pool state is
+- Independent local failures, including a joined set, happen before
+  `readPoolStateWithKey`, so no pool state is
   pruned, no allocation is added, no release is consumed and no CAS is issued.
 - A canonical request with an existing ID still reaches ordinary idempotency and
   returns the existing allocation without mutation (AC-19).

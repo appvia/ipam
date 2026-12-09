@@ -14,6 +14,7 @@
 | `pool.go:219-228`, `pool.go:775-814`, `pool.go:842-856` | Child carve-out calls `allocateWithStatus(..., true)`; child request validation and replay also depend on the old canonical helper. All three remain outside the strict ordinary-allocation policy. | FR-7, AC-14 |
 | `cmd/ipam/commands.go:668-731` `allocCreateCommand` | Exactly-one flag is already enforced from Cobra's `Changed` state. A syntactically valid CIDR can flow unchanged to the library, so no duplicate host-bit validator is needed. | FR-5, AC-8..AC-11, AC-17 |
 | `cmd/ipam/main.go:111-133` `exitCode` | Both required sentinel categories already map to exit `2`; the public category can remain stable. | NFR-3, AC-8, AC-9 |
+| `pool.go:125`, `client.go:296-323` and migration flows | The repository uses `errors.Join` to carry independent causes while preserving `errors.Is`. Reuse that standard-library pattern for local allocation validation rather than add a public multi-error type. | FR-2, FR-5, FR-6, AC-1..AC-3, AC-7, AC-8..AC-12 |
 | `client_test.go:206-251`, `cmd/ipam/main_test.go:1083-1160` | Existing tests establish canonical replay and direct/CLI error mapping. Add focused table cases there and preserve unrelated scenarios. | AC-1..AC-12, AC-19, AC-20 |
 | `specs/BASE-0003-allocations/spec.md:61-68` | Baseline AC-15 and the masked/unmasked equivalence were explicitly deprecated by REQ-000015. Other allocation placement and replay contracts remain applicable. | AC-4..AC-7, AC-18, AC-19 |
 | `specs/BASE-0005-input-validation/spec.md:23-58` | Pool creation intentionally masks and sorts caller CIDRs, including mapped input. This allocation change must not reinterpret that baseline. | FR-7, AC-14 |
@@ -114,6 +115,35 @@ and avoids drift in usage/exit behavior (FR-2, FR-5; AC-8..AC-11, NFR-3).
 - CLI pre-validation for actionable text: rejected because it duplicates library
   behavior and creates another correction path (AC-8, AC-9).
 
+### D5 - Aggregate independent local validation diagnostics
+
+**Decision**: For ordinary allocation, evaluate the local pool, allocation ID
+and reserved-ID, metadata and request-parser checks independently. If any fail,
+return one outer `OpError` whose cause joins every failure in deterministic
+field order before any pool-state read, ID replay or CAS. The request parser
+still applies selector-shape precedence before CIDR validation, so a combined
+selector shape is one request-parser diagnostic rather than two contradictory
+ones. State-dependent existing-ID replay/conflict runs only after the joined
+local error is empty.
+
+**Rationale**: Aggregating causes avoids forcing a caller to retry once for
+every independent local mistake, while preserving AC-7's requirement that an
+invalid request is rejected before idempotency and preserving NFR-1's no-write
+guarantee. `errors.Join` is already used by the repository and keeps every
+wrapped sentinel available to `errors.Is` (FR-2, FR-5, FR-6; AC-1..AC-3, AC-7,
+AC-8, AC-9, AC-12).
+
+**Alternatives considered**:
+
+- Keep fail-fast local validation: rejected because it hides independently
+  discoverable corrections and forces avoidable retry cycles.
+- Validate all local fields, then read pool state to include an existing-ID
+  conflict: rejected because AC-7 requires invalid input to stop before
+  idempotency and the design guarantees deterministic rejection without state
+  access.
+- Add a new public multi-error type: rejected because `errors.Join` already
+  preserves causes and the existing `OpError` context boundary.
+
 ## Assumptions
 
 - **ASM-1**: `AllocationSpec{PrefixLength: 0}` and a zero-value `CIDR` mean no
@@ -131,11 +161,13 @@ and avoids drift in usage/exit behavior (FR-2, FR-5; AC-8..AC-11, NFR-3).
   CIDR, separately from the mapped host-bit rejection case. Reason: AC-20
   distinguishes host bits after conversion and BASE-0005 AC-4 requires the
   existing mapped representation rule. Trace: FR-2, AC-5, AC-20.
-- **ASM-3**: Host-bit rejection occurs after identity and metadata validation but
-  before allocation idempotency lookup or storage reads. Reason: identity and
-  metadata are independent public inputs, while preserving the explicit
-  “before idempotency” guarantee requires request parsing before
-  `allocateAttempt`. Trace: `allocation.go:43-104`, AC-7, AC-12, NFR-1.
+- **ASM-3**: Pool, allocation ID/reserved-ID, metadata and request validation
+  are independent local inputs and all run before allocation idempotency lookup
+  or storage reads. Their failures are joined rather than short-circuited.
+  Reason: a caller can correct every local error in one retry, while preserving
+  the explicit “before idempotency” guarantee requires no state-dependent replay
+  or conflict lookup before the aggregate is empty. Trace: `allocation.go:43-104`,
+  AC-7, AC-12, NFR-1.
 - **ASM-4**: The host-bit error uses `allocation CIDR <input> has host bits; use
   <masked>: ipam: invalid CIDR`-style wording. The exact prose is an
   implementation detail, but it contains exactly one masked correction and
@@ -163,6 +195,14 @@ and avoids drift in usage/exit behavior (FR-2, FR-5; AC-8..AC-11, NFR-3).
   Reason: only zero represents omission, and BASE-0003 AC-17 already assigns
   invalid lengths to `ErrInvalidCIDR`. Trace: FR-3, AC-3, AC-17, BASE-0003
   allocations AC-17, `allocation.go:736-739`.
+- **ASM-9**: “Comprehensive validation” applies to independent, deterministic
+  local fields only. It reports all applicable pool/ID/metadata/request causes
+  through one joined `OpError`, but does not read an existing allocation to add
+  a state-dependent replay/conflict cause. Reason: AC-7 puts request rejection
+  before idempotency, and this requirement is intended to reject bad caller
+  input without allocation-state access. Trace: FR-6, AC-7, AC-12, NFR-1;
+  review discussion
+  `https://github.com/appvia/ipam/pull/171#discussion_r4858675478`.
 
 ## Adapted `speckit-analyze` findings (passes A-D and F)
 
@@ -182,12 +222,12 @@ rules.
 | B - Ambiguity (redraft review R2) | “Positive nonzero” in `data-model.md` could classify a negative prefix as an omitted mode instead of a selected invalid range. | ASM-8 defines every nonzero integer as selected; only zero is omission, and selected invalid values retain `ErrInvalidCIDR`. |
 | C - Underspecification (redraft review R1) | The artifacts asserted canonical mapped acceptance but named only mapped host-bit rejection, so the preserved success path was not executable as proof. | ASM-2 now names separate direct-library and CLI canonical mapped success tests, each asserting conversion to the native IPv4 CIDR, while retaining the noncanonical rejection test. |
 | C - Underspecification (redraft review R2) | The CLI contract distinguished no flags from a zero-valued direct request but did not name the explicitly supplied `--prefix-length 0` path. | ASM-1 now defines that Cobra's changed flag produces a zero-valued library selector; the CLI test requires status `2`, missing-mode text, no success output and no state access. |
-| F - Inconsistency (human review) | A request with an existing or otherwise conflicting identity must not allow state-dependent replay/conflict to hide local host-bit or selector errors. | ASM-3 and the contract keep all deterministic caller-input validation before idempotency/state access; the invalid request is diagnosed before any existing-ID read or conflict result. |
+| F - Inconsistency (human review) | Fail-fast local validation hides independently actionable ID, metadata and request errors, and the desired comprehensive behavior was not stated. | ASM-3, ASM-9 and D5 now join every independent local cause before state access. Selector-shape precedence remains inside the request parser, and state-dependent existing-ID conflict remains outside the aggregate to satisfy AC-7. The plan, contract, data model, ADR-0004, threat model and named proof cover the behavior. |
 
 The post-redraft adapted A-D/F pass found no further duplication, unresolved
 ambiguity, underspecification, constitution conflict or cross-artifact
 inconsistency. The review findings are resolved through ASM-1, ASM-2, ASM-3,
-ASM-6 and ASM-8;
+ASM-6, ASM-8 and ASM-9;
 they do not require a proposed spec delta.
 
 No `(proposed)` spec edits are required.
@@ -195,4 +235,4 @@ No `(proposed)` spec edits are required.
 ## Open blockers
 
 None. All open details are implementation choices inside the approved outcome
-with safe defaults in `ASM-1` through `ASM-8`.
+with safe defaults in `ASM-1` through `ASM-9`.

@@ -29,6 +29,13 @@ to call `canonicalAllocationRequest`. Preserve that canonical helper for
 `validatePoolSpec` and `poolMatchesSpec` as well, and do not use strict caller
 semantics in document decoding or record validation.
 
+Before ordinary request validation can continue to idempotency, evaluate each
+independent local validation input and join all failures in one `OpError` using
+the repository's `errors.Join` pattern. The request parser remains internally
+fail-fast on selector shape, as required by AC-17. State-dependent ID conflict
+or replay is deliberately outside this aggregate because AC-7 requires invalid
+request rejection before idempotency.
+
 Host-bit detection compares the submitted effective-family address with its
 mask, rather than comparing the original `netip.Prefix` text to the final
 canonical value. That distinction allows canonical mapped IPv4 to retain its
@@ -61,4 +68,6 @@ stored-document behavior stays stable. The strict parser runs before any
 allocation-state mutation and before replay. The shared seam has an explicit
 branch whose child side remains pinned by creation and replay regression proof.
 Future public allocation entry points must delegate to the false/ordinary
-boundary rather than duplicating validation.
+boundary rather than duplicating validation. Local callers receive all
+independent diagnostics in one attempt, while no pool-state access occurs until
+those diagnostics are empty.

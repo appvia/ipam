@@ -34,6 +34,24 @@ replay. The boolean dispatch is part of the design contract, not an incidental
 implementation choice, because the two public products deliberately have
 different behavior (FR-7, AC-13, AC-14).
 
+## Joined local diagnostics
+
+The ordinary `Client.Allocate` boundary validates independent local inputs in a
+deterministic order: pool ID; allocation ID, including the reserved `pool:`
+namespace; metadata; then the strict request parser. A failed check does not
+short-circuit another independent check. If one or more checks fail, the
+boundary returns one `OpError` whose cause is `errors.Join` of every failure.
+The outer value preserves operation/pool/allocation context; callers can inspect
+all contained `ErrInvalidArgument` and `ErrInvalidCIDR` causes with `errors.Is`,
+and `Error()` includes every actionable diagnosis in the same order.
+
+This aggregation is local and deterministic. It does not read pool documents,
+look up an existing allocation ID, decide replay/conflict, select a range or
+issue a CAS. State-dependent ID conflict/replay remains after the aggregate is
+empty, as required by AC-7. Inside the request parser, selector-shape validation
+still precedes and suppresses CIDR validation: selecting both modes produces the
+shape diagnosis, not a speculative host-bit correction (AC-17).
+
 ## Explicit CIDR correction
 
 When host bits are present, the operation returns an `OpError` matching
@@ -70,6 +88,9 @@ checks for an existing ID. Therefore:
   release records, and does not issue an allocation-state conditional write.
 - Existing containment, overlap, cooldown, retry and pool-exhaustion behavior
   evaluates only a successfully parsed request.
+- A request that independently violates ID/metadata rules and contains host
+  bits returns all those local diagnoses in one result rather than requiring
+  one retry per field. No state-derived ID conflict is included alongside them.
 
 ## CLI contract
 
@@ -95,6 +116,14 @@ status `2`, emits the missing-mode diagnostic, writes no successful output and
 performs no storage/state access. A direct Go call with neither selector has
 the same library outcome. The no-flag and explicit-zero cases therefore have
 separate CLI proof even though both express rejection of an omitted mode.
+
+For a syntactically valid CLI request with multiple independent local errors,
+the command passes the joined library error through unchanged, exits `2`, emits
+every local diagnosis, emits no successful allocation result and performs no
+pool-state read or write. The existing CLI formatter prints the joined block as
+one error value with newline-separated cause text; it does not reclassify or
+deduplicate the causes. CLI flag/selector-shape errors remain local Cobra errors;
+they do not cause speculative CIDR parsing.
 
 For both selectors, selector-shape validation runs first. The command never
 produces a CIDR correction for the invalid shape and no storage operation is
