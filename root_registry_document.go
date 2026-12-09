@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/netip"
 	"slices"
-	"strings"
 
 	"github.com/appvia/ipam/internal/document"
 )
@@ -22,6 +21,7 @@ const (
 	rootPoolStatePending  rootPoolState = "pending"
 	rootPoolStateActive   rootPoolState = "active"
 	rootPoolStateDeleting rootPoolState = "deleting"
+	rootPoolStateUpdating rootPoolState = "updating"
 
 	rootPoolRangeMigrationInProgress rootPoolRangeMigration = "in_progress"
 	rootPoolRangeMigrationComplete   rootPoolRangeMigration = "complete"
@@ -34,11 +34,14 @@ type rootPoolRegistry struct {
 }
 
 type rootPoolRegistryEntry struct {
-	PoolID      string
-	Incarnation string
-	Family      int
-	CIDRs       []netip.Prefix
-	State       rootPoolState
+	PoolID           string
+	Incarnation      string
+	Family           int
+	CIDRs            []netip.Prefix
+	State            rootPoolState
+	UpdateID         string
+	SourceCIDRs      []netip.Prefix
+	DestinationCIDRs []netip.Prefix
 }
 
 func encodeRootPoolRegistry(registry rootPoolRegistry) ([]byte, error) {
@@ -49,17 +52,15 @@ func encodeRootPoolRegistry(registry rootPoolRegistry) ([]byte, error) {
 
 	roots := make([]document.RootPoolRegistryEntry, len(canonical.Roots))
 	for index, entry := range canonical.Roots {
-		cidrs := make([]string, len(entry.CIDRs))
-		for cidrIndex, cidr := range entry.CIDRs {
-			cidrs[cidrIndex] = cidr.String()
-		}
-
 		roots[index] = document.RootPoolRegistryEntry{
-			PoolID:      entry.PoolID,
-			Incarnation: entry.Incarnation,
-			Family:      entry.Family,
-			CIDRs:       cidrs,
-			State:       string(entry.State),
+			PoolID:           entry.PoolID,
+			Incarnation:      entry.Incarnation,
+			Family:           entry.Family,
+			CIDRs:            rootRegistryCIDRStrings(entry.CIDRs),
+			State:            string(entry.State),
+			UpdateID:         entry.UpdateID,
+			SourceCIDRs:      rootRegistryCIDRStrings(entry.SourceCIDRs),
+			DestinationCIDRs: rootRegistryCIDRStrings(entry.DestinationCIDRs),
 		}
 	}
 
@@ -94,27 +95,34 @@ func decodeRootPoolRegistry(data []byte) (rootPoolRegistry, error) {
 	}
 
 	for index, stored := range wire.Roots {
-		cidrs := make([]netip.Prefix, len(stored.CIDRs))
-		for cidrIndex, raw := range stored.CIDRs {
-			cidr, parseErr := canonicalPrefix(raw)
-			if parseErr != nil || cidr.String() != raw {
-				return rootPoolRegistry{}, fmt.Errorf(
-					"decode root pool registry entry %q CIDR %q: %w",
-					stored.PoolID,
-					raw,
-					ErrInvalidCIDR,
-				)
-			}
+		cidrs, err := decodeRootRegistryCIDRs(stored.PoolID, "cidrs", stored.CIDRs)
+		if err != nil {
+			return rootPoolRegistry{}, err
+		}
 
-			cidrs[cidrIndex] = cidr
+		sourceCIDRs, err := decodeRootRegistryCIDRs(stored.PoolID, "source_cidrs", stored.SourceCIDRs)
+		if err != nil {
+			return rootPoolRegistry{}, err
+		}
+
+		destinationCIDRs, err := decodeRootRegistryCIDRs(
+			stored.PoolID,
+			"destination_cidrs",
+			stored.DestinationCIDRs,
+		)
+		if err != nil {
+			return rootPoolRegistry{}, err
 		}
 
 		registry.Roots[index] = rootPoolRegistryEntry{
-			PoolID:      stored.PoolID,
-			Incarnation: stored.Incarnation,
-			Family:      stored.Family,
-			CIDRs:       cidrs,
-			State:       rootPoolState(stored.State),
+			PoolID:           stored.PoolID,
+			Incarnation:      stored.Incarnation,
+			Family:           stored.Family,
+			CIDRs:            cidrs,
+			State:            rootPoolState(stored.State),
+			UpdateID:         stored.UpdateID,
+			SourceCIDRs:      sourceCIDRs,
+			DestinationCIDRs: destinationCIDRs,
 		}
 	}
 
@@ -126,96 +134,6 @@ func decodeRootPoolRegistry(data []byte) (rootPoolRegistry, error) {
 	if !rootPoolRegistriesEqual(registry, canonical) {
 		return rootPoolRegistry{}, fmt.Errorf("decode root pool registry ordering is not canonical: %w", ErrInvalidArgument)
 	}
-
-	return canonical, nil
-}
-
-func canonicalRootPoolRegistry(registry rootPoolRegistry) (rootPoolRegistry, error) {
-	schemaVersion := registry.SchemaVersion
-	if schemaVersion == 0 {
-		schemaVersion = document.SchemaVersionV1
-	}
-
-	switch schemaVersion {
-	case document.SchemaVersionV1:
-		if registry.RangeMigration != "" {
-			return rootPoolRegistry{}, fmt.Errorf(
-				"root registry schema v1 cannot declare range migration: %w", ErrInvalidArgument,
-			)
-		}
-	case document.SchemaVersionV2:
-		if registry.RangeMigration != rootPoolRangeMigrationInProgress &&
-			registry.RangeMigration != rootPoolRangeMigrationComplete {
-			return rootPoolRegistry{}, fmt.Errorf(
-				"root registry schema v2 range migration %q: %w",
-				registry.RangeMigration,
-				ErrInvalidArgument,
-			)
-		}
-	default:
-		return rootPoolRegistry{}, fmt.Errorf(
-			"root registry schema_version %d: %w", schemaVersion, ErrUnsupportedSchema,
-		)
-	}
-
-	canonical := rootPoolRegistry{
-		SchemaVersion:  schemaVersion,
-		RangeMigration: registry.RangeMigration,
-		Roots:          make([]rootPoolRegistryEntry, len(registry.Roots)),
-	}
-	seenPoolIDs := make(map[string]struct{}, len(registry.Roots))
-
-	for index, entry := range registry.Roots {
-		if _, exists := seenPoolIDs[entry.PoolID]; exists {
-			return rootPoolRegistry{}, fmt.Errorf("duplicate root pool ID %q: %w", entry.PoolID, ErrInvalidArgument)
-		}
-
-		seenPoolIDs[entry.PoolID] = struct{}{}
-		if entry.Family != 4 && entry.Family != 6 {
-			return rootPoolRegistry{}, fmt.Errorf(
-				"root pool %q family %d is invalid: %w",
-				entry.PoolID,
-				entry.Family,
-				ErrInvalidCIDR,
-			)
-		}
-
-		if !validIncarnation(entry.Incarnation) {
-			return rootPoolRegistry{}, fmt.Errorf(
-				"root pool %q incarnation is invalid: %w",
-				entry.PoolID,
-				ErrInvalidArgument,
-			)
-		}
-
-		switch entry.State {
-		case rootPoolStatePending, rootPoolStateActive, rootPoolStateDeleting:
-		default:
-			return rootPoolRegistry{}, fmt.Errorf(
-				"root pool %q lifecycle state %q is invalid: %w",
-				entry.PoolID,
-				entry.State,
-				ErrInvalidArgument,
-			)
-		}
-
-		pool, err := canonicalPool(Pool{ID: entry.PoolID, Family: entry.Family, CIDRs: entry.CIDRs})
-		if err != nil {
-			return rootPoolRegistry{}, err
-		}
-
-		canonical.Roots[index] = rootPoolRegistryEntry{
-			PoolID:      pool.ID,
-			Incarnation: entry.Incarnation,
-			Family:      pool.Family,
-			CIDRs:       slices.Clone(pool.CIDRs),
-			State:       entry.State,
-		}
-	}
-
-	slices.SortFunc(canonical.Roots, func(left, right rootPoolRegistryEntry) int {
-		return strings.Compare(left.PoolID, right.PoolID)
-	})
 
 	return canonical, nil
 }
@@ -245,6 +163,9 @@ func rootPoolRegistriesEqual(left, right rootPoolRegistry) bool {
 			left.Incarnation == right.Incarnation &&
 			left.Family == right.Family &&
 			left.State == right.State &&
-			slices.Equal(left.CIDRs, right.CIDRs)
+			left.UpdateID == right.UpdateID &&
+			slices.Equal(left.CIDRs, right.CIDRs) &&
+			slices.Equal(left.SourceCIDRs, right.SourceCIDRs) &&
+			slices.Equal(left.DestinationCIDRs, right.DestinationCIDRs)
 	})
 }

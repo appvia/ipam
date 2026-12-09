@@ -132,7 +132,8 @@ func diagnoseRootRegistry(roots []poolDocument, registry rootPoolRegistry) []Roo
 		registryIDs[entry.PoolID] = struct{}{}
 		root, present := rootByID[entry.PoolID]
 
-		if entry.State == rootPoolStatePending || entry.State == rootPoolStateDeleting {
+		if entry.State == rootPoolStatePending || entry.State == rootPoolStateDeleting ||
+			entry.State == rootPoolStateUpdating {
 			diagnostics = append(diagnostics, RootPoolDiagnostic{
 				Check:    "root-registry",
 				PoolIDs:  []string{entry.PoolID},
