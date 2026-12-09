@@ -1,0 +1,89 @@
+# Contract: Caller allocation validation
+
+**Consumers**: Go callers of `Client.Allocate` and the `ipam alloc create` CLI.
+**Trace**: FR-1..FR-8, AC-1..AC-20, NFR-1..NFR-4.
+
+## Public Go request contract
+
+`Client.Allocate(ctx, poolID, spec)` continues to accept `AllocationSpec`.
+For ordinary allocation requests, exactly one network selector is required:
+
+| Selected mode | Fields | Accepted shape |
+| --- | --- | --- |
+| Next available | `CIDR` invalid/zero; `PrefixLength != 0` | The nonzero value passes existing address-family and pool-range checks. |
+| Explicit | `CIDR` valid; `PrefixLength == 0` | The network address is already masked in its effective family. The existing canonical representation is then recorded. |
+
+Both fields selected and neither field selected return an error matching
+`ErrInvalidArgument`. Selector-shape validation precedes explicit CIDR
+canonicality validation. A full-family next allocation is represented by an
+explicit canonical `/0` CIDR; a zero `PrefixLength` is not itself a request for
+`/0`.
+
+## Explicit CIDR correction
+
+When host bits are present, the operation returns an `OpError` matching
+`ErrInvalidCIDR` before reading allocation state. The error names the submitted
+prefix and exactly one canonical masked correction. The corrected value is not
+silently used, returned as an allocation or written to state.
+
+Examples use synthetic documentation ranges:
+
+| Submitted | Correction |
+| --- | --- |
+| `192.0.2.129/24` | `192.0.2.0/24` |
+| `2001:db8::abcd/64` | `2001:db8::/64` |
+| `::ffff:192.0.2.129/120` | `192.0.2.0/24` |
+
+A canonical mapped IPv4 prefix has no host-bit error and follows the existing
+conversion to native IPv4. Invalid syntax, zones and mapped prefixes shorter
+than `/96` remain `ErrInvalidCIDR` under the existing canonicalization rules,
+without a masked correction unless one is well-defined.
+
+## Idempotency and state order
+
+Strict request validation completes before `allocateAttempt` reads the pool or
+checks for an existing ID. Therefore:
+
+- Repeating an existing ID with host-bit input fails as `ErrInvalidCIDR` instead
+  of replaying or conflicting with the allocation.
+- Repeating an existing ID with the same canonical request retains existing
+  idempotent replay.
+- A rejected request does not add or remove allocations, does not prune or add
+  release records, and does not issue an allocation-state conditional write.
+- Existing containment, overlap, cooldown, retry and pool-exhaustion behavior
+  evaluates only a successfully parsed request.
+
+## CLI contract
+
+`ipam alloc create <pool>` already requires exactly one of `--prefix-length N`
+and `--cidr CIDR`. A syntactically valid explicit CIDR is passed to
+`Client.Allocate` without a second canonicality implementation.
+
+For host-bit input, the CLI:
+
+1. exits with status `2`;
+2. writes one `ipam: ...` diagnostic to stderr naming the same correction as
+   the direct Go call;
+3. writes no successful allocation output;
+4. leaves allocation and release state unchanged.
+
+For omitted mode, the CLI's existing changed-flag check rejects the command
+before opening the client with status `2` and an actionable exactly-one-selector
+diagnostic. A direct Go call with neither selector fails with
+`ErrInvalidArgument` and an allocation-mode-required diagnostic. Both outcomes
+express the same rejection even though only the CLI can observe flag presence.
+
+For both selectors, selector-shape validation runs first. The command never
+produces a CIDR correction for the invalid shape and no storage operation is
+attempted.
+
+## Excluded boundaries
+
+This contract does not tighten:
+
+- root or child pool creation;
+- stored pool or allocation document decoding;
+- child-pool replay and canonicalization;
+- placement, cooldown, retry, storage or CAS behavior after validation;
+- Terraform provider implementation; or
+- release version selection.
