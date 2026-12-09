@@ -28,7 +28,12 @@ import (
 func doctorHappyPath(t *testing.T, backend string, etag func() string, wantProtection string) {
 	t.Helper()
 
-	h := &harness{t: t, backend: backend, env: map[string]string{}, open: openClient}
+	h := &harness{
+		t:       t,
+		backend: backend,
+		env:     map[string]string{"IPAM_ALLOW_UNVERIFIED_BACKEND": "true"},
+		open:    openClient,
+	}
 	h.ok("pool", "create", "p", "--cidr", "10.0.0.0/16")
 	h.ok("migrate", "allocations", "--confirm-no-legacy-writers")
 
