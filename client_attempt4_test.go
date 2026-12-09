@@ -494,6 +494,7 @@ func TestCreatePoolRaceAC3PendingWritersAvoidFenceChurn(t *testing.T) {
 	go func() {
 		pools[0], results[0] = New(store, WithSleeper(yieldSleeper), WithMaxAttempts(0)).
 			CreatePool(ctx, PoolSpec{ID: "p", CIDRs: []netip.Prefix{netip.MustParsePrefix("10.0.0.0/16")}})
+
 		done <- 0
 	}()
 
@@ -506,6 +507,7 @@ func TestCreatePoolRaceAC3PendingWritersAvoidFenceChurn(t *testing.T) {
 	retried := make(chan int, len(results)-1)
 	for worker := 1; worker < len(results); worker++ {
 		worker := worker
+
 		var once sync.Once
 
 		go func() {
@@ -531,6 +533,7 @@ func TestCreatePoolRaceAC3PendingWritersAvoidFenceChurn(t *testing.T) {
 	}
 
 	fenceWrites := 0
+
 	for _, key := range committed.committedKeys() {
 		if strings.HasPrefix(key, poolCreateFencesPrefix+"p/") {
 			fenceWrites++

@@ -8,9 +8,42 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+
+	"github.com/appvia/ipam/storage"
 )
 
 var errRootPoolReservationPending = errors.New("root pool reservation is pending")
+
+func (client *Client) rootPoolReservationInProgress(ctx context.Context, spec PoolSpec) (bool, error) {
+	data, _, err := client.store.Get(ctx, rootPoolRegistryKey)
+	if errors.Is(err, storage.ErrNotFound) {
+		return false, nil
+	}
+
+	if err != nil {
+		return false, err
+	}
+
+	registry, err := decodeRootPoolRegistry(data)
+	if err != nil {
+		return false, err
+	}
+
+	proposed, err := canonicalPool(Pool{ID: spec.ID, CIDRs: spec.CIDRs})
+	if err != nil {
+		return false, err
+	}
+
+	for _, entry := range registry.Roots {
+		if entry.PoolID == proposed.ID && entry.Family == proposed.Family &&
+			slices.Equal(entry.CIDRs, proposed.CIDRs) &&
+			(entry.State == rootPoolStatePending || entry.State == rootPoolStateActive) {
+			return true, nil
+		}
+	}
+
+	return false, nil
+}
 
 func (client *Client) reserveRootPoolRange(ctx context.Context, proposed poolDocument) error {
 	if err := client.recoverRootPoolRangeUpdates(ctx); err != nil {
