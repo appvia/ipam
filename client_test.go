@@ -13,6 +13,7 @@ import (
 	mathrand "math/rand"
 	"net/netip"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -231,25 +232,228 @@ func TestAllocateSameIDConvergesAndReuseConflicts(t *testing.T) {
 	assertConflictReason(t, err, "id_reused")
 }
 
-func TestAllocateExplicitCanonicalizesBeforeIdempotency(t *testing.T) {
+func TestAllocateAC1AC2AC16AC20RejectsHostBitsBeforeStateAccess(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		poolCIDR   string
+		submitted  string
+		correction string
+	}{
+		{
+			name: "AC-1 and AC-16 reject IPv4 host bits", poolCIDR: "192.0.2.0/24",
+			submitted: "192.0.2.129/24", correction: "192.0.2.0/24",
+		},
+		{
+			name: "AC-2 and AC-16 reject IPv6 host bits", poolCIDR: "2001:db8::/64",
+			submitted: "2001:db8::abcd/64", correction: "2001:db8::/64",
+		},
+		{
+			name: "AC-20 rejects mapped IPv4 host bits with native correction", poolCIDR: "192.0.2.0/24",
+			submitted: "::ffff:192.0.2.129/120", correction: "192.0.2.0/24",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			base := memory.New()
+			mustCreatePool(t, newTestClient(base), "prod", test.poolCIDR)
+			store := &recordingStore{Storage: base}
+
+			_, err := newTestClient(store).Allocate(t.Context(), "prod", AllocationSpec{
+				ID: testAllocationID, CIDR: netip.MustParsePrefix(test.submitted),
+			})
+			if !errors.Is(err, ErrInvalidCIDR) {
+				t.Fatalf("Allocate() error = %v, want ErrInvalidCIDR", err)
+			}
+
+			if text := err.Error(); !strings.Contains(text, test.submitted) ||
+				strings.Count(text, test.correction) != 1 {
+				t.Fatalf("Allocate() error = %q, want submitted prefix and one correction %q", text, test.correction)
+			}
+
+			if reads := store.readKeys(); len(reads) != 0 {
+				t.Fatalf("Allocate() reads = %v, want none", reads)
+			}
+
+			if writes := store.writeKeys(); len(writes) != 0 {
+				t.Fatalf("Allocate() writes = %v, want none", writes)
+			}
+		})
+	}
+}
+
+func TestAllocateAC3AC17RejectsInvalidSelectorShapeBeforeCIDRValidation(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+	mustCreatePool(t, newTestClient(base), "prod", "192.0.2.0/24")
+
+	tests := []struct {
+		name string
+		spec AllocationSpec
+		want string
+	}{
+		{
+			name: "AC-3 omitted mode",
+			spec: AllocationSpec{ID: testAllocationID},
+			want: "allocation mode is required",
+		},
+		{
+			name: "AC-17 both modes suppress CIDR correction",
+			spec: AllocationSpec{
+				ID: testAllocationID, PrefixLength: 24, CIDR: netip.MustParsePrefix("192.0.2.129/24"),
+			},
+			want: "mutually exclusive",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := &recordingStore{Storage: base}
+
+			_, err := newTestClient(store).Allocate(t.Context(), "prod", test.spec)
+			if !errors.Is(err, ErrInvalidArgument) {
+				t.Fatalf("Allocate() error = %v, want ErrInvalidArgument", err)
+			}
+
+			if text := err.Error(); !strings.Contains(text, test.want) ||
+				strings.Contains(text, "192.0.2.0/24") {
+				t.Fatalf("Allocate() error = %q, want %q and no CIDR correction", text, test.want)
+			}
+
+			if reads := store.readKeys(); len(reads) != 0 {
+				t.Fatalf("Allocate() reads = %v, want none", reads)
+			}
+
+			if writes := store.writeKeys(); len(writes) != 0 {
+				t.Fatalf("Allocate() writes = %v, want none", writes)
+			}
+		})
+	}
+}
+
+func TestAllocateTreatsEveryNonzeroPrefixLengthAsSelectedMode(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+	mustCreatePool(t, newTestClient(base), "prod", "192.0.2.0/24")
+
+	for _, prefixLength := range []int{-1, 129} {
+		store := &recordingStore{Storage: base}
+
+		_, err := newTestClient(store).Allocate(t.Context(), "prod", AllocationSpec{
+			ID: testAllocationID, PrefixLength: prefixLength,
+		})
+		if !errors.Is(err, ErrInvalidCIDR) {
+			t.Fatalf("Allocate() with prefix length %d error = %v, want ErrInvalidCIDR", prefixLength, err)
+		}
+
+		if errors.Is(err, ErrInvalidArgument) {
+			t.Fatalf("Allocate() with prefix length %d classified as a missing mode: %v", prefixLength, err)
+		}
+
+		if reads := store.readKeys(); len(reads) != 0 {
+			t.Fatalf("Allocate() reads = %v, want none", reads)
+		}
+
+		if writes := store.writeKeys(); len(writes) != 0 {
+			t.Fatalf("Allocate() writes = %v, want none", writes)
+		}
+	}
+}
+
+func TestAllocateStrictParserPreservesChildPoolCanonicalization(t *testing.T) {
 	t.Parallel()
 
 	client := newTestClient(memory.New())
-	mustCreatePool(t, client, "prod", "10.0.0.0/16")
+	mustCreatePool(t, client, "parent", "192.0.2.0/24")
 
-	first, err := client.Allocate(t.Context(), "prod", AllocationSpec{
-		ID:   testAllocationID,
-		CIDR: netip.MustParsePrefix("10.0.1.7/24"),
-	})
-	assertNoError(t, err)
-	second, err := client.Allocate(t.Context(), "prod", AllocationSpec{
-		ID:   testAllocationID,
-		CIDR: netip.MustParsePrefix("10.0.1.0/24"),
+	child, err := client.CreatePool(t.Context(), PoolSpec{
+		ID:         "child",
+		ParentPool: "parent",
+		Request: Request{
+			Kind: RequestExplicit, CIDR: netip.MustParsePrefix("192.0.2.65/26"),
+		},
 	})
 	assertNoError(t, err)
 
-	if first.CIDR != netip.MustParsePrefix("10.0.1.0/24") || second.CIDR != first.CIDR {
-		t.Fatalf("canonical explicit allocations = %s and %s", first.CIDR, second.CIDR)
+	want := netip.MustParsePrefix("192.0.2.64/26")
+	if len(child.CIDRs) != 1 || child.CIDRs[0] != want {
+		t.Fatalf("CreatePool() CIDRs = %v, want %s", child.CIDRs, want)
+	}
+}
+
+func TestAllocateAC7AC12RejectsInvalidInputWithoutChangingState(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+	client := newTestClient(base)
+	_, err := client.CreatePool(t.Context(), PoolSpec{
+		ID:    "prod",
+		CIDRs: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+		Policy: PoolPolicy{Cooldown: Cooldown{
+			Mode: CooldownStrict, Duration: time.Hour,
+		}},
+	})
+	assertNoError(t, err)
+
+	existing, err := client.Allocate(t.Context(), "prod", AllocationSpec{
+		ID: testAllocationID, CIDR: netip.MustParsePrefix("192.0.2.0/25"),
+	})
+	assertNoError(t, err)
+	_, err = client.Allocate(t.Context(), "prod", AllocationSpec{
+		ID: testAllocationID2, CIDR: netip.MustParsePrefix("192.0.2.128/25"),
+	})
+	assertNoError(t, err)
+	assertNoError(t, client.Release(t.Context(), "prod", testAllocationID2))
+
+	before, _, err := base.Get(t.Context(), reservationsKey("prod"))
+	assertNoError(t, err)
+
+	store := &recordingStore{Storage: base}
+
+	for _, test := range []struct {
+		spec    AllocationSpec
+		wantErr error
+	}{
+		{
+			spec: AllocationSpec{
+				ID: testAllocationID, CIDR: netip.MustParsePrefix("192.0.2.1/25"),
+			},
+			wantErr: ErrInvalidCIDR,
+		},
+		{
+			spec: AllocationSpec{ID: testAllocationID}, wantErr: ErrInvalidArgument,
+		},
+	} {
+		_, err = newTestClient(store).Allocate(t.Context(), "prod", test.spec)
+		if !errors.Is(err, test.wantErr) {
+			t.Fatalf("Allocate() error = %v, want %v", err, test.wantErr)
+		}
+	}
+
+	if reads := store.readKeys(); len(reads) != 0 {
+		t.Fatalf("Allocate() reads = %v, want none", reads)
+	}
+
+	if writes := store.writeKeys(); len(writes) != 0 {
+		t.Fatalf("Allocate() writes = %v, want none", writes)
+	}
+
+	after, _, err := base.Get(t.Context(), reservationsKey("prod"))
+	assertNoError(t, err)
+
+	if !bytes.Equal(after, before) {
+		t.Fatal("allocation and release state changed after rejected requests")
+	}
+
+	got, err := client.GetAllocation(t.Context(), "prod", testAllocationID)
+	assertNoError(t, err)
+
+	if !allocationsEqual(got, existing) {
+		t.Fatalf("existing allocation = %#v, want %#v", got, existing)
 	}
 }
 
@@ -786,7 +990,23 @@ func (s *unknownAfterCommitStore) PutIfMatch(
 type recordingStore struct {
 	storage.Storage
 	mu     sync.Mutex
+	reads  []string
 	writes []string
+}
+
+func (s *recordingStore) Get(
+	ctx context.Context,
+	key string,
+) ([]byte, storage.Version, error) {
+	s.recordRead(key)
+
+	return s.Storage.Get(ctx, key)
+}
+
+func (s *recordingStore) List(ctx context.Context, prefix string) ([]string, error) {
+	s.recordRead(prefix)
+
+	return s.Storage.List(ctx, prefix)
 }
 
 func (s *recordingStore) CreateIfAbsent(
@@ -818,6 +1038,20 @@ func (s *recordingStore) record(key string) {
 	defer s.mu.Unlock()
 
 	s.writes = append(s.writes, key)
+}
+
+func (s *recordingStore) recordRead(key string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	s.reads = append(s.reads, key)
+}
+
+func (s *recordingStore) readKeys() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	return append([]string(nil), s.reads...)
 }
 
 func (s *recordingStore) writeKeys() []string {

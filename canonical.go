@@ -51,6 +51,43 @@ func canonicalNetPrefix(prefix netip.Prefix) (netip.Prefix, error) {
 	return prefix.Masked(), nil
 }
 
+func strictAllocationRequest(spec AllocationSpec) (Request, error) {
+	hasCIDR := spec.CIDR.IsValid()
+	hasPrefixLength := spec.PrefixLength != 0
+
+	switch {
+	case hasCIDR && hasPrefixLength:
+		return Request{}, fmt.Errorf("CIDR and prefix length are mutually exclusive: %w", ErrInvalidArgument)
+	case !hasCIDR && !hasPrefixLength:
+		return Request{}, fmt.Errorf("allocation mode is required: %w", ErrInvalidArgument)
+	}
+
+	request, err := canonicalAllocationRequest(spec)
+	if err != nil {
+		return Request{}, err
+	}
+
+	if !hasCIDR {
+		return request, nil
+	}
+
+	effective := spec.CIDR
+	if effective.Addr().Is4In6() {
+		effective = netip.PrefixFrom(effective.Addr().Unmap(), effective.Bits()-96)
+	}
+
+	if masked := effective.Masked(); effective != masked {
+		return Request{}, fmt.Errorf(
+			"prefix %q contains host bits; use %q: %w",
+			spec.CIDR,
+			masked,
+			ErrInvalidCIDR,
+		)
+	}
+
+	return request, nil
+}
+
 func canonicalPool(pool Pool) (Pool, error) {
 	if err := validatePoolID(pool.ID); err != nil {
 		return Pool{}, err
