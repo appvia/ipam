@@ -39,11 +39,28 @@ different behavior (FR-7, AC-13, AC-14).
 The ordinary `Client.Allocate` boundary validates independent local inputs in a
 deterministic order: pool ID; allocation ID, including the reserved `pool:`
 namespace; metadata; then the strict request parser. A failed check does not
-short-circuit another independent check. If one or more checks fail, the
-boundary returns one `OpError` whose cause is `errors.Join` of every failure.
-The outer value preserves operation/pool/allocation context; callers can inspect
-all contained `ErrInvalidArgument` and `ErrInvalidCIDR` causes with `errors.Is`,
-and `Error()` includes every actionable diagnosis in the same order.
+short-circuit another independent check. Each check produces the same contextual
+`*OpError` it would produce if returned alone.
+
+The result shape depends on the number of failures:
+
+- With exactly one failure, `Client.Allocate` returns that field-specific
+  `*OpError` unchanged, including its current `Op`, `Pool`, `ID`, `Reason` and
+  sentinel. A sole metadata failure therefore retains
+  `Reason == "invalid_metadata"` (proposed BASE-0006 overlay of AC-35).
+- With two or more failures, `Client.Allocate` returns one outer `OpError` with
+  `Op`, `Pool` and `ID` set as for an ordinary allocation error,
+  `Reason == "invalid_request"`, and `Err == errors.Join(causes...)`. The causes
+  retain the local order: pool ID, allocation ID/reserved-ID, metadata, then
+  request. Every cause is an `*OpError`, so a caller can walk the join tree to
+  find, for example, the `invalid_metadata` cause.
+
+`errors.Is` follows the outer `Unwrap` into the join and matches every contained
+`ErrInvalidArgument` and `ErrInvalidCIDR`. Rendering the outer `OpError` keeps
+the operation, pool and allocation context; `errors.Join` then renders each
+cause in deterministic newline-separated order. The aggregate's complete text
+must omit rejected metadata values, keys and descriptions (proposed BASE-0006
+overlay extending AC-35 and AC-36). No existing reason or sentinel is renamed.
 
 This aggregation is local and deterministic. It does not read pool documents,
 look up an existing allocation ID, decide replay/conflict, select a range or
@@ -118,12 +135,15 @@ the same library outcome. The no-flag and explicit-zero cases therefore have
 separate CLI proof even though both express rejection of an omitted mode.
 
 For a syntactically valid CLI request with multiple independent local errors,
-the command passes the joined library error through unchanged, exits `2`, emits
-every local diagnosis, emits no successful allocation result and performs no
-pool-state read or write. The existing CLI formatter prints the joined block as
-one error value with newline-separated cause text; it does not reclassify or
-deduplicate the causes. CLI flag/selector-shape errors remain local Cobra errors;
-they do not cause speculative CIDR parsing.
+the command passes the outer `invalid_request` library error through unchanged,
+exits `2`, emits every local diagnosis, emits no successful allocation result
+and performs no pool-state read or write. The formatter prepends one `ipam: ` to
+the outer line and prints the joined causes unchanged below it in deterministic
+newline-separated order; it does not reclassify or deduplicate the causes. If
+an aggregate contains `ErrInvalidArgument`, `ErrInvalidCIDR`, or both, status
+`2` wins under the existing sentinel-chain mapping, then the standard usage
+hint follows. CLI flag/selector-shape errors remain local Cobra errors; they do
+not cause speculative CIDR parsing.
 
 For both selectors, selector-shape validation runs first. The command never
 produces a CIDR correction for the invalid shape and no storage operation is

@@ -16,9 +16,11 @@ removed, and suggests the exact masked network. The check runs before pool-state
 idempotency and selection, so rejected requests do not change allocation or
 release state. Independent local validation failures are evaluated together and
 returned as one joined `OpError`, so a retry can report an invalid ID, metadata
-and host-bit selector in the same operation without reading pool state. The CLI
-continues to pass parsed input to the library and inherits the joined error
-categories and corrections; the existing CLI mapping keeps usage exit status
+and host-bit selector in the same operation without reading pool state. Exactly
+one local failure retains its existing `OpError` shape; multiple causes use an
+outer `invalid_request` reason while each joined `*OpError` keeps its own
+reason and sentinel. The CLI continues to pass parsed input to the library,
+inherits the joined categories and corrections, and keeps usage exit status
 `2`. Child-pool creation, replay and stored-document decoding retain their
 canonicalizing behavior. This satisfies AC-1..AC-20 and NFR-1..NFR-4 without
 changing storage or document schemas.
@@ -91,11 +93,14 @@ replay, release state, existing placement and policy, and provider compatibility
    (FR-3, FR-4; AC-3, AC-6, AC-18).
 2. For an ordinary `Client.Allocate` request, run the independent local
    validations without state access: pool ID, allocation ID and reserved-ID
-   policy, metadata, and request parsing. Preserve each field-specific cause and
-   return all failures in one outer `OpError` built with `errors.Join`; never
-   short-circuit one local failure and hide another. Client validity remains a
-   prerequisite and selector/request parsing does not require pool state
-   (FR-2, FR-5, FR-6; AC-1..AC-3, AC-7, AC-12, NFR-1).
+   policy, metadata, and request parsing. Preserve each field-specific cause as
+   an `*OpError` and never short-circuit one local failure and hide another.
+   If exactly one check fails, return that original `OpError` unchanged. If two
+   or more fail, return one outer `OpError` with the existing operation/pool/ID
+   context, `Reason == "invalid_request"`, and `Err == errors.Join(causes...)`
+   in that deterministic field order. Client validity remains a prerequisite
+   and selector/request parsing does not require pool state (FR-2, FR-5, FR-6;
+   AC-1..AC-3, AC-7, AC-12, NFR-1; proposed BASE-0006 overlay).
 3. Within request parsing, validate selector shape first: a
    valid explicit `CIDR` plus any nonzero `PrefixLength` is
    `ErrInvalidArgument`; neither a valid explicit `CIDR` nor a nonzero
@@ -133,7 +138,10 @@ replay, release state, existing placement and policy, and provider compatibility
    mode before storage access. For syntactically valid host-bit input, the CLI
    calls the same boundary and passes through the resulting `OpError`, giving
    direct and command-line callers the same category or correction and the
-   existing `2` exit status (AC-8..AC-11, AC-17, NFR-3).
+   existing `2` exit status. A multi-cause local failure is rendered as the outer
+   `ipam:` error followed by newline-separated joined causes, and still exits
+   `2` whether the aggregate matches `ErrInvalidArgument`, `ErrInvalidCIDR`, or
+   both (AC-8..AC-11, AC-17, NFR-3; proposed BASE-0014 overlay).
 
 ## Child-pool and stored-document boundary
 
@@ -151,6 +159,10 @@ AC-14; spec out of scope).
 - [contracts/allocation-validation.md](contracts/allocation-validation.md):
   public `AllocationSpec`, errors, CLI translation, mapped-address correction
   and state guarantees.
+- Proposed overlays in `specs/BASE-0006-error-contract/spec.md` and
+  `specs/BASE-0014-cli/spec.md`: preserve sole-failure compatibility, define
+  the multi-cause `invalid_request` shape, and extend CLI aggregate rendering
+  and status rules without renumbering baseline acceptance criteria.
 
 ## Data model
 
@@ -192,7 +204,7 @@ These are proposed proof names; this design does not claim they have run.
 | AC-7, AC-19 | test | `TestAllocateAC7RejectsHostBitsBeforeIdempotency`; an existing ID with invalid input returns `ErrInvalidCIDR`, while identical canonical replay remains the pre-existing success path. |
 | AC-8, AC-10, AC-20 | test | `TestAllocCreateAC8AndAC10HostBitDiagnosis`; CLI output has the same masked correction, status `2`, and no success output. `TestAllocCreateAC20AcceptsCanonicalMappedIPv4` additionally proves a canonical mapped selector succeeds and emits the converted native IPv4 CIDR. |
 | AC-9, AC-11 | test | `TestAllocCreateAC9AndAC11MissingMode` covers the no-flag check; `TestAllocCreateAC9RejectsExplicitPrefixLengthZero` covers the changed-flag path. Both require status `2`, a missing-mode diagnosis, no successful result and no storage/state access. |
-| AC-1..AC-3, AC-7, AC-8, AC-9, AC-12 | test | `TestAllocateReportsAllIndependentLocalValidationErrors` supplies a reserved/invalid ID, invalid metadata and a host-bit selector, asserts every cause is present through one error value and checks that no state read or write occurred. `TestAllocCreateReportsAllLocalValidationErrors` proves the same joined library outcome and exit `2` through a CLI request carrying independent ID and CIDR errors. State-dependent ID replay/conflict is not consulted. |
+| AC-1..AC-3, AC-7, AC-8, AC-9, AC-12; BASE-0006 overlay | test | `TestAllocateSingleMetadataFailureKeepsExistingOpError` proves the sole-failure shape remains unchanged. `TestAllocateReportsAllIndependentLocalValidationErrors` supplies a reserved/invalid ID, invalid metadata and a host-bit selector, then asserts one outer `OpError` has `Reason == "invalid_request"`, the joined `invalid_metadata` cause is findable with `errors.As`/tree walking, both sentinels match with `errors.Is`, the cause and diagnostic order is pool/ID/metadata/request, rejected metadata is absent, and zero state access occurred. `TestAllocCreateReportsAllLocalValidationErrors` proves the same multiline joined outcome, stderr ordering/redaction and exit `2` through the CLI. State-dependent ID replay/conflict is not consulted. |
 | AC-12, NFR-1 | test | `TestAllocateAC12RejectedRequestsPreserveState`; compare allocation and release views before and after library host-bit and omission failures. |
 | AC-13 | test | Existing document-codec/read suites remain unchanged and a `TestAllocateAC13DoesNotChangeStoredReads` regression fixture reads the historically accepted shape. No read policy is edited. |
 | AC-14 | test | `TestPoolCreateAC14StillMasksHostBits` covers root creation; `TestCreatePoolAC14ChildCarveOutAndReplayStillUseCanonicalRequest` covers a child host-bit carve-out and same-spec replay, proving the `allowChildID=true` branch and `poolMatchesSpec` retain masking. |
@@ -210,6 +222,7 @@ These are proposed proof names; this design does not claim they have run.
 | Callers use `PrefixLength: 0` intentionally for `/0` | Medium | Medium | Error names the required mode; release note gives the explicit `/0` CIDR migration. |
 | Library and CLI diagnoses diverge | Low | Low | CLI delegates syntactically parsed explicit ranges to the library and tests the same correction string. |
 | Validation aggregation hides a cause or reads state too early | Low | Medium | Join independent field errors in a deterministic order and test each cause with `errors.Is`/diagnostic text; only continue to idempotency and pool-state reads when the aggregate is empty. |
+| Aggregate error context departs from the established metadata or CLI error contract | Low | Medium | Use the outer `invalid_request` reason only for two or more causes, preserve every inner field-specific `OpError`, and add proposed BASE-0006 and BASE-0014 overlays that pin single-failure compatibility, rendering, redaction and exit `2`. |
 
 Design assumptions (`ASM-n`) and adapted analysis findings are in
 [research.md](research.md).

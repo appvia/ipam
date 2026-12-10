@@ -44,16 +44,17 @@ child pool carve-out (allowChildID=true)
   -> existing child replay / pool read / placement / policy / CAS
 ```
 
-The ordinary boundary runs all independent local checks even when one fails and
-joins every cause in deterministic field order: pool ID, allocation ID and
-reserved-ID policy, metadata, then request. The strict request parser itself
-does not mutate its input or return a partially corrected request; it either
-produces the ordinary canonical `Request` or returns its highest-precedence
-request error. Every nonzero `PrefixLength`, including an invalid value, counts
-as the next selector being present. For mapped IPv4, host-bit detection runs
-after unmapping and adjusting the prefix length, while the correction is emitted
-in the resulting native IPv4 form; a canonical mapped request instead succeeds
-and uses that native form as its effective `Request` (AC-20; BASE-0005 AC-4).
+The ordinary boundary runs all independent local checks even when one fails.
+It returns a sole cause unchanged or, for multiple causes, joins every cause in
+deterministic field order: pool ID, allocation ID and reserved-ID policy,
+metadata, then request. The strict request parser itself does not mutate its
+input or return a partially corrected request; it either produces the ordinary
+canonical `Request` or returns its highest-precedence request error. Every
+nonzero `PrefixLength`, including an invalid value, counts as the next selector
+being present. For mapped IPv4, host-bit detection runs after unmapping and
+adjusting the prefix length, while the correction is emitted in the resulting
+native IPv4 form; a canonical mapped request instead succeeds and uses that
+native form as its effective `Request` (AC-20; BASE-0005 AC-4).
 The CLI's explicit `--prefix-length 0` flag is not retained in `AllocationSpec`
 as presence metadata: it produces the same zero field as omission and is rejected
 by the strict parser, after the changed-flag check but before state access
@@ -67,11 +68,14 @@ by the strict parser, after the changed-flag check but before state access
 | Both selectors | `ErrInvalidArgument` | Identifies that the selectors are mutually exclusive. |
 | Explicit network address has host bits | `ErrInvalidCIDR` | Names the submitted range and exactly one canonical masked network to use deliberately. |
 | Invalid CIDR family/shape or negative/out-of-range nonzero next length under existing rules | `ErrInvalidCIDR` | The nonzero value is a selected mode; existing validation reason plus operation/pool/allocation context. |
-| Two or more independent local validation failures | One joined `OpError` | Every applicable field-specific diagnosis is retained in deterministic order. `errors.Is` matches every contained sentinel; no state-derived existing-ID conflict is added. |
+| Exactly one independent local validation failure | Original field-specific `OpError` | Its existing operation, pool, ID, reason and sentinel are unchanged; sole metadata failure keeps `invalid_metadata`. |
+| Two or more independent local validation failures | One outer `OpError` with `Reason == "invalid_request"` and joined `*OpError` causes | The outer context is operation/pool/ID. Causes remain in pool/ID/metadata/request order with their own reasons; `errors.Is` matches every contained sentinel; no state-derived existing-ID conflict is added. |
 
 Every library value remains compatible with `errors.Is`. CLI errors keep the
 same text and map to exit status `2` under `main.go:exitCode` (AC-8, AC-9,
-NFR-3).
+NFR-3). For multiple causes, the CLI renders the outer line once and then the
+joined causes on separate lines; the complete block contains no rejected
+metadata values.
 
 ## State consistency
 
