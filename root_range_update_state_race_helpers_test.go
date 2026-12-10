@@ -6,6 +6,7 @@ package ipam
 import (
 	"context"
 	"net/netip"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -66,10 +67,19 @@ func (store *rangeStateCASGate) PutIfMatch(
 	return store.Storage.PutIfMatch(ctx, key, data, version)
 }
 
-func assertRangeStateUsesContained(t *testing.T, store storage.Storage, poolID string) {
+func assertRangeStateComplete(
+	t *testing.T, store storage.Storage, poolID string, want reservationsDocument,
+) {
 	t.Helper()
 
 	state := readRootRangeState(t, store, poolID)
+	state.RangeRevision = ""
+
+	want.RangeRevision = ""
+	if !reflect.DeepEqual(state, want) {
+		t.Fatalf("state = %#v, want %#v", state, want)
+	}
+
 	for id, allocation := range state.Allocations {
 		if !insidePool(namedRangeCIDRs(state.Ranges), allocation.CIDR) {
 			t.Fatalf("allocation %q CIDR %s is outside ranges %v", id, allocation.CIDR, state.Ranges)

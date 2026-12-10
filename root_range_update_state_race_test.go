@@ -5,6 +5,7 @@ package ipam
 
 import (
 	"errors"
+	"maps"
 	"net/netip"
 	"slices"
 	"testing"
@@ -13,6 +14,7 @@ import (
 func TestRangeUpdateAllocationRaceAC39AC42PreservesCompleteState(t *testing.T) {
 	for trial := range 100 {
 		fixture := newRootRangeUpdateFixture(t, 4)
+		initial := readRootRangeState(t, fixture.store, fixture.root.ID)
 		desired := withoutRangeCIDR(fixture.root.Ranges, "192.0.2.0/24")
 		updateStore := newRangeStateCASGate(fixture.store, fixture.root.ID, namedRangeCIDRs(desired))
 		allocationStore := newRangeStateCASGate(fixture.store, fixture.root.ID, nil)
@@ -41,7 +43,11 @@ func TestRangeUpdateAllocationRaceAC39AC42PreservesCompleteState(t *testing.T) {
 
 		<-allocationStore.reached
 
-		var updateFirst bool
+		var (
+			updateFirst bool
+			outcome     allocationOutcome
+		)
+
 		if trial%2 == 0 {
 			updateFirst = true
 
@@ -49,33 +55,50 @@ func TestRangeUpdateAllocationRaceAC39AC42PreservesCompleteState(t *testing.T) {
 
 			assertNoError(t, <-updateResult)
 			close(allocationStore.resume)
+
+			outcome = <-allocationResult
 		} else {
 			close(allocationStore.resume)
 
-			outcome := <-allocationResult
+			outcome = <-allocationResult
 			assertNoError(t, outcome.err)
 
 			close(updateStore.resume)
 		}
 
+		want := initial
+		want.Allocations = maps.Clone(initial.Allocations)
+
 		if updateFirst {
-			outcome := <-allocationResult
 			if !errors.Is(outcome.err, ErrInvalidCIDR) {
 				t.Fatalf("trial %d allocation error = %v, want invalid CIDR", trial, outcome.err)
 			}
+
+			want.Ranges = desired
 		} else {
 			if err := <-updateResult; !conflictReason(err, "contention") {
 				t.Fatalf("trial %d update error = %v, want contention", trial, err)
 			}
+
+			allocationCIDR := netip.MustParsePrefix("192.0.2.0/24")
+			if outcome.allocation.ID != allocationID || outcome.allocation.CIDR != allocationCIDR {
+				t.Fatalf(
+					"trial %d allocation = %s %s, want %s %s",
+					trial, outcome.allocation.ID, outcome.allocation.CIDR, allocationID, allocationCIDR,
+				)
+			}
+
+			want.Allocations[allocationID] = outcome.allocation
 		}
 
-		assertRangeStateUsesContained(t, fixture.store, fixture.root.ID)
+		assertRangeStateComplete(t, fixture.store, fixture.root.ID, want)
 	}
 }
 
 func TestRangeUpdateChildRaceAC40AC42PreservesCarveOutAssociation(t *testing.T) {
 	for trial := range 100 {
 		fixture := newRootRangeUpdateFixture(t, 4)
+		initial := readRootRangeState(t, fixture.store, fixture.root.ID)
 		desired := withoutRangeCIDR(fixture.root.Ranges, "192.0.2.0/24")
 		updateStore := newRangeStateCASGate(fixture.store, fixture.root.ID, namedRangeCIDRs(desired))
 		childStore := newRangeStateCASGate(fixture.store, fixture.root.ID, nil)
@@ -118,7 +141,9 @@ func TestRangeUpdateChildRaceAC40AC42PreservesCarveOutAssociation(t *testing.T) 
 				t.Fatalf("trial %d child lookup error = %v, want not found", trial, err)
 			}
 
-			assertRangeStateUsesContained(t, fixture.store, fixture.root.ID)
+			want := initial
+			want.Ranges = desired
+			assertRangeStateComplete(t, fixture.store, fixture.root.ID, want)
 
 			continue
 		} else {
@@ -140,13 +165,17 @@ func TestRangeUpdateChildRaceAC40AC42PreservesCarveOutAssociation(t *testing.T) 
 			t.Fatalf("trial %d child CIDRs = %v, carve-out = %s", trial, child.CIDRs, carveOut.CIDR)
 		}
 
-		assertRangeStateUsesContained(t, fixture.store, fixture.root.ID)
+		want := initial
+		want.Allocations = maps.Clone(initial.Allocations)
+		want.Allocations[carveOut.ID] = carveOut
+		assertRangeStateComplete(t, fixture.store, fixture.root.ID, want)
 	}
 }
 
 func TestRangeUpdateSamePoolRaceAC42FencesStaleCompleteSet(t *testing.T) {
 	for trial := range 100 {
 		fixture := newRootRangeUpdateFixture(t, 4)
+		initial := readRootRangeState(t, fixture.store, fixture.root.ID)
 		stale := append(
 			withoutRangeCIDR(fixture.root.Ranges, "192.0.2.0/24"),
 			namedRange("stale-addition", "198.51.100.0/24"),
@@ -194,6 +223,8 @@ func TestRangeUpdateSamePoolRaceAC42FencesStaleCompleteSet(t *testing.T) {
 			t.Fatalf("trial %d final ranges = %v, want %v", trial, stored.Ranges, winner)
 		}
 
-		assertRangeStateUsesContained(t, fixture.store, fixture.root.ID)
+		want := initial
+		want.Ranges = winner
+		assertRangeStateComplete(t, fixture.store, fixture.root.ID, want)
 	}
 }
