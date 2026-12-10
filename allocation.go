@@ -57,43 +57,40 @@ func (client *Client) allocateWithStatus(
 		return Allocation{}, false, err
 	}
 
-	if err := validatePoolID(poolID); err != nil {
-		return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, Err: err}
-	}
-
-	if spec.ID == "" {
-		spec.ID = client.idGenerator()
-	}
-
-	if err := validateAllocationID(spec.ID); err != nil {
-		return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, ID: spec.ID, Err: err}
-	}
-
-	if strings.HasPrefix(spec.ID, "pool:") && !allowChildID {
-		return Allocation{}, false, &OpError{
-			Op: "allocate", Pool: poolID, ID: spec.ID,
-			Err: fmt.Errorf("reserved allocation ID: %w", ErrInvalidArgument),
-		}
-	}
-
-	if err := validateMetadata(spec.Description, spec.Labels); err != nil {
-		return Allocation{}, false, &OpError{
-			Op: "allocate", Pool: poolID, ID: spec.ID, Reason: "invalid_metadata", Err: err,
-		}
-	}
-
 	var request Request
 
-	var err error
+	if !allowChildID {
+		var err error
 
-	if allowChildID {
-		request, err = canonicalAllocationRequest(spec)
+		request, err = validateOrdinaryAllocation(client, poolID, &spec)
+		if err != nil {
+			return Allocation{}, false, err
+		}
 	} else {
-		request, err = strictAllocationRequest(spec)
-	}
+		if err := validatePoolID(poolID); err != nil {
+			return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, Err: err}
+		}
 
-	if err != nil {
-		return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, ID: spec.ID, Err: err}
+		if spec.ID == "" {
+			spec.ID = client.idGenerator()
+		}
+
+		if err := validateAllocationID(spec.ID); err != nil {
+			return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, ID: spec.ID, Err: err}
+		}
+
+		if err := validateMetadata(spec.Description, spec.Labels); err != nil {
+			return Allocation{}, false, &OpError{
+				Op: "allocate", Pool: poolID, ID: spec.ID, Reason: "invalid_metadata", Err: err,
+			}
+		}
+
+		var err error
+
+		request, err = canonicalAllocationRequest(spec)
+		if err != nil {
+			return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, ID: spec.ID, Err: err}
+		}
 	}
 
 	lock := client.poolLock(poolID)
@@ -122,6 +119,58 @@ func (client *Client) allocateWithStatus(
 
 		if err := client.waitRetryAfter(ctx, attempt-1, last); err != nil {
 			return Allocation{}, false, err
+		}
+	}
+}
+
+func validateOrdinaryAllocation(client *Client, poolID string, spec *AllocationSpec) (Request, error) {
+	causes := make([]error, 0, 4)
+
+	poolErr := validatePoolID(poolID)
+	if poolErr != nil {
+		causes = append(causes, &OpError{Op: "allocate", Pool: poolID, Err: poolErr})
+	}
+
+	if spec.ID == "" && poolErr == nil {
+		spec.ID = client.idGenerator()
+	}
+
+	if spec.ID != "" {
+		switch err := validateAllocationID(spec.ID); {
+		case err != nil:
+			causes = append(causes, &OpError{
+				Op: "allocate", Pool: poolID, ID: spec.ID, Err: err,
+			})
+		case strings.HasPrefix(spec.ID, "pool:"):
+			causes = append(causes, &OpError{
+				Op: "allocate", Pool: poolID, ID: spec.ID,
+				Err: fmt.Errorf("reserved allocation ID: %w", ErrInvalidArgument),
+			})
+		}
+	}
+
+	if err := validateMetadata(spec.Description, spec.Labels); err != nil {
+		causes = append(causes, &OpError{
+			Op: "allocate", Pool: poolID, ID: spec.ID, Reason: "invalid_metadata", Err: err,
+		})
+	}
+
+	request, err := strictAllocationRequest(*spec)
+	if err != nil {
+		causes = append(causes, &OpError{
+			Op: "allocate", Pool: poolID, ID: spec.ID, Err: err,
+		})
+	}
+
+	switch len(causes) {
+	case 0:
+		return request, nil
+	case 1:
+		return Request{}, causes[0]
+	default:
+		return Request{}, &OpError{
+			Op: "allocate", Pool: poolID, ID: spec.ID, Reason: "invalid_request",
+			Err: errors.Join(causes...),
 		}
 	}
 }

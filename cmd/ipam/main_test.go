@@ -1198,6 +1198,57 @@ func TestLibraryValidationErrorsExitTwo(t *testing.T) {
 	})
 }
 
+func TestAllocCreateReportsAllLocalValidationErrors(t *testing.T) {
+	store := &recordingStore{Storage: memory.New()}
+	open := func(context.Context, string) (*ipam.Client, error) {
+		return ipam.New(store), nil
+	}
+	h := &harness{t: t, backend: "mem://", env: map[string]string{}, open: open}
+	rejectedDescription := strings.Repeat("private-description", 80)
+
+	res := h.run(
+		"alloc", "create", "Invalid Pool",
+		"--cidr", "192.0.2.129/24",
+		"--id", "not-a-uuid",
+		"--description", rejectedDescription,
+		"--label", "private-label=private-value",
+	)
+	if res.code != exitUsage {
+		t.Fatalf("exit %d, want %d; stderr %q", res.code, exitUsage, res.stderr)
+	}
+
+	if res.stdout != "" {
+		t.Fatalf("stdout = %q, want no allocation result", res.stdout)
+	}
+
+	markers := []string{
+		`(invalid_request)`,
+		`pool ID "Invalid Pool"`,
+		`allocation ID "not-a-uuid"`,
+		"description exceeds 1024 bytes",
+		`prefix "192.0.2.129/24" contains host bits; use "192.0.2.0/24"`,
+	}
+	last := -1
+
+	for _, marker := range markers {
+		position := strings.Index(res.stderr, marker)
+		if position <= last {
+			t.Fatalf("stderr %q does not render %q after its predecessor", res.stderr, marker)
+		}
+
+		last = position
+	}
+
+	if strings.Contains(res.stderr, rejectedDescription) || strings.Contains(res.stderr, "private-label") ||
+		strings.Contains(res.stderr, "private-value") {
+		t.Fatalf("stderr %q renders rejected metadata", res.stderr)
+	}
+
+	if len(store.calls) != 0 {
+		t.Fatalf("storage calls = %v, want none", store.calls)
+	}
+}
+
 // fileURL turns a directory into a file URL that parses on every OS: on Windows
 // C:\dir becomes file:///C:/dir.
 func fileURL(dir string) string {

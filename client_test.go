@@ -364,6 +364,229 @@ func TestAllocateTreatsEveryNonzeroPrefixLengthAsSelectedMode(t *testing.T) {
 	}
 }
 
+func TestAllocateSingleMetadataFailureKeepsExistingOpError(t *testing.T) {
+	t.Parallel()
+
+	store := &recordingStore{Storage: memory.New()}
+
+	_, err := newTestClient(store).Allocate(t.Context(), "prod", AllocationSpec{
+		ID:           testAllocationID,
+		PrefixLength: 24,
+		Description:  strings.Repeat("x", maxDescriptionBytes+1),
+	})
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Allocate() error = %v, want ErrInvalidArgument", err)
+	}
+
+	opErr, ok := err.(*OpError)
+	if !ok {
+		t.Fatalf("Allocate() error type = %T, want *OpError", err)
+	}
+
+	if opErr.Op != "allocate" || opErr.Pool != "prod" || opErr.ID != testAllocationID ||
+		opErr.Reason != "invalid_metadata" {
+		t.Fatalf("Allocate() error = %#v, want unchanged metadata OpError", opErr)
+	}
+
+	if reads := store.readKeys(); len(reads) != 0 {
+		t.Fatalf("Allocate() reads = %v, want none", reads)
+	}
+
+	if writes := store.writeKeys(); len(writes) != 0 {
+		t.Fatalf("Allocate() writes = %v, want none", writes)
+	}
+}
+
+func TestAllocateAC9SingleMissingModeKeepsExistingOpError(t *testing.T) {
+	t.Parallel()
+
+	store := &recordingStore{Storage: memory.New()}
+
+	_, err := newTestClient(store).Allocate(t.Context(), "prod", AllocationSpec{ID: testAllocationID})
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Allocate() error = %v, want ErrInvalidArgument", err)
+	}
+
+	opErr, ok := err.(*OpError)
+	if !ok {
+		t.Fatalf("Allocate() error type = %T, want *OpError", err)
+	}
+
+	if opErr.Op != "allocate" || opErr.Pool != "prod" || opErr.ID != testAllocationID ||
+		opErr.Reason != "" || !strings.Contains(opErr.Error(), "allocation mode is required") {
+		t.Fatalf("Allocate() error = %#v, want unchanged request OpError", opErr)
+	}
+
+	if reads := store.readKeys(); len(reads) != 0 {
+		t.Fatalf("Allocate() reads = %v, want none", reads)
+	}
+
+	if writes := store.writeKeys(); len(writes) != 0 {
+		t.Fatalf("Allocate() writes = %v, want none", writes)
+	}
+}
+
+func TestAllocateReportsAllIndependentLocalValidationErrors(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		submitted  string
+		correction string
+	}{
+		{
+			name:       "AC-1 joins IPv4 host-bit diagnosis",
+			submitted:  "192.0.2.129/24",
+			correction: "192.0.2.0/24",
+		},
+		{
+			name:       "AC-2 joins IPv6 host-bit diagnosis",
+			submitted:  "2001:db8::abcd/64",
+			correction: "2001:db8::/64",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			store := &recordingStore{Storage: memory.New()}
+			rejectedDescription := strings.Repeat("private-description", 80)
+			spec := AllocationSpec{
+				ID:          "not-a-uuid",
+				CIDR:        netip.MustParsePrefix(test.submitted),
+				Description: rejectedDescription,
+				Labels:      map[string]string{"private-label": "private-value"},
+			}
+
+			_, err := newTestClient(store).Allocate(t.Context(), "Invalid Pool", spec)
+			if !errors.Is(err, ErrInvalidArgument) || !errors.Is(err, ErrInvalidCIDR) {
+				t.Fatalf("Allocate() error = %v, want both invalid-argument and invalid-CIDR identities", err)
+			}
+
+			opErr, ok := err.(*OpError)
+			if !ok {
+				t.Fatalf("Allocate() error type = %T, want outer *OpError", err)
+			}
+
+			if opErr.Op != "allocate" || opErr.Pool != "Invalid Pool" || opErr.ID != spec.ID ||
+				opErr.Reason != "invalid_request" {
+				t.Fatalf("Allocate() outer error = %#v, want invalid_request context", opErr)
+			}
+
+			joined, ok := opErr.Err.(interface{ Unwrap() []error })
+			if !ok {
+				t.Fatalf("outer cause type = %T, want errors.Join result", opErr.Err)
+			}
+
+			causes := joined.Unwrap()
+			if len(causes) != 4 {
+				t.Fatalf("joined causes = %d, want 4", len(causes))
+			}
+
+			wantReasons := []string{"", "", "invalid_metadata", ""}
+
+			for index, cause := range causes {
+				causeOpErr, ok := cause.(*OpError)
+				if !ok {
+					t.Fatalf("cause %d type = %T, want *OpError", index, cause)
+				}
+
+				if causeOpErr.Reason != wantReasons[index] {
+					t.Fatalf("cause %d reason = %q, want %q", index, causeOpErr.Reason, wantReasons[index])
+				}
+			}
+
+			text := err.Error()
+			markers := []string{
+				`pool ID "Invalid Pool"`,
+				`allocation ID "not-a-uuid"`,
+				"description exceeds 1024 bytes",
+				"prefix " + fmt.Sprintf("%q", test.submitted) + " contains host bits; use " +
+					fmt.Sprintf("%q", test.correction),
+			}
+
+			last := -1
+
+			for _, marker := range markers {
+				position := strings.Index(text, marker)
+				if position <= last {
+					t.Fatalf("error %q does not render cause %q after its predecessor", text, marker)
+				}
+
+				last = position
+			}
+
+			if strings.Contains(text, rejectedDescription) || strings.Contains(text, "private-label") ||
+				strings.Contains(text, "private-value") {
+				t.Fatalf("error %q renders rejected metadata", text)
+			}
+
+			if strings.Count(text, test.correction) != 1 {
+				t.Fatalf("error %q must contain one correction %q", text, test.correction)
+			}
+
+			if reads := store.readKeys(); len(reads) != 0 {
+				t.Fatalf("Allocate() reads = %v, want none", reads)
+			}
+
+			if writes := store.writeKeys(); len(writes) != 0 {
+				t.Fatalf("Allocate() writes = %v, want none", writes)
+			}
+		})
+	}
+}
+
+func TestAllocateAC3ReportsJoinedMissingModeWithoutStateAccess(t *testing.T) {
+	t.Parallel()
+
+	store := &recordingStore{Storage: memory.New()}
+	rejectedDescription := strings.Repeat("private-description", 80)
+
+	_, err := newTestClient(store).Allocate(t.Context(), "prod", AllocationSpec{
+		ID:          "not-a-uuid",
+		Description: rejectedDescription,
+	})
+	if !errors.Is(err, ErrInvalidArgument) {
+		t.Fatalf("Allocate() error = %v, want ErrInvalidArgument", err)
+	}
+
+	opErr, ok := err.(*OpError)
+	if !ok || opErr.Reason != "invalid_request" {
+		t.Fatalf("Allocate() error = %#v, want invalid_request OpError", err)
+	}
+
+	joined, ok := opErr.Err.(interface{ Unwrap() []error })
+	if !ok {
+		t.Fatalf("outer cause type = %T, want errors.Join result", opErr.Err)
+	}
+
+	causes := joined.Unwrap()
+	if len(causes) != 3 {
+		t.Fatalf("joined causes = %d, want 3", len(causes))
+	}
+
+	last, ok := causes[2].(*OpError)
+	if !ok || !strings.Contains(last.Error(), "allocation mode is required") {
+		t.Fatalf("last cause = %#v, want missing-mode OpError", causes[2])
+	}
+
+	metadata, ok := causes[1].(*OpError)
+	if !ok || metadata.Reason != "invalid_metadata" {
+		t.Fatalf("metadata cause = %#v, want invalid_metadata OpError", causes[1])
+	}
+
+	if text := err.Error(); strings.Contains(text, rejectedDescription) {
+		t.Fatalf("error %q renders rejected metadata", text)
+	}
+
+	if reads := store.readKeys(); len(reads) != 0 {
+		t.Fatalf("Allocate() reads = %v, want none", reads)
+	}
+
+	if writes := store.writeKeys(); len(writes) != 0 {
+		t.Fatalf("Allocate() writes = %v, want none", writes)
+	}
+}
+
 func TestAllocateStrictParserPreservesChildPoolCanonicalization(t *testing.T) {
 	t.Parallel()
 
@@ -426,6 +649,14 @@ func TestAllocateAC7AC12RejectsInvalidInputWithoutChangingState(t *testing.T) {
 		},
 		{
 			spec: AllocationSpec{ID: testAllocationID}, wantErr: ErrInvalidArgument,
+		},
+		{
+			spec: AllocationSpec{
+				ID:          "not-a-uuid",
+				CIDR:        netip.MustParsePrefix("192.0.2.1/25"),
+				Description: strings.Repeat("private-description", 80),
+			},
+			wantErr: ErrInvalidCIDR,
 		},
 	} {
 		_, err = newTestClient(store).Allocate(t.Context(), "prod", test.spec)
