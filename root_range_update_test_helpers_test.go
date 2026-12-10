@@ -5,6 +5,7 @@ package ipam
 
 import (
 	"context"
+	"errors"
 	"net/netip"
 	"slices"
 	"sync"
@@ -26,8 +27,54 @@ type rootRangeUpdateFaultStore struct {
 	stateRevisions []string
 }
 
+type rootRangeUpdatePreconditionStore struct {
+	storage.Storage
+	poolID    string
+	statePuts int
+}
+
+type rootRangeUpdateUnreadableStore struct {
+	storage.Storage
+	poolID string
+	armed  bool
+}
+
 func newRootRangeUpdateFaultStore(base storage.Storage, poolID string) *rootRangeUpdateFaultStore {
 	return &rootRangeUpdateFaultStore{Storage: base, poolID: poolID}
+}
+
+func (store *rootRangeUpdatePreconditionStore) PutIfMatch(
+	ctx context.Context, key string, data []byte, version storage.Version,
+) (storage.Version, error) {
+	if key == allocationsKey(store.poolID) {
+		store.statePuts++
+
+		return "", storage.ErrPreconditionFailed
+	}
+
+	return store.Storage.PutIfMatch(ctx, key, data, version)
+}
+
+func (store *rootRangeUpdateUnreadableStore) PutIfMatch(
+	ctx context.Context, key string, data []byte, version storage.Version,
+) (storage.Version, error) {
+	if key == allocationsKey(store.poolID) {
+		store.armed = true
+
+		return "", storage.ErrUnknownOutcome
+	}
+
+	return store.Storage.PutIfMatch(ctx, key, data, version)
+}
+
+func (store *rootRangeUpdateUnreadableStore) Get(
+	ctx context.Context, key string,
+) ([]byte, storage.Version, error) {
+	if store.armed && key == allocationsKey(store.poolID) {
+		return nil, "", errors.New("synthetic range state read failure")
+	}
+
+	return store.Storage.Get(ctx, key)
 }
 
 func (store *rootRangeUpdateFaultStore) failNextPut(key string, land bool) {
@@ -59,6 +106,13 @@ func (store *rootRangeUpdateFaultStore) stateRevisionWrites(revision string) int
 	}
 
 	return count
+}
+
+func (store *rootRangeUpdateFaultStore) stateWriteCount() int {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+
+	return len(store.stateRevisions)
 }
 
 func (store *rootRangeUpdateFaultStore) PutIfMatch(
