@@ -56,6 +56,11 @@ func newRootRangeUpdateFixture(t *testing.T, family int) rootRangeUpdateFixture 
 		Policy:  PoolPolicy{Strategy: StrategyLowest},
 	})
 	assertNoError(t, err)
+	_, err = client.Allocate(t.Context(), child.ID, AllocationSpec{
+		ID: testAllocationID2, PrefixLength: childCIDR.Bits() + 2,
+		Description: "synthetic child allocation", Labels: map[string]string{"owner": "test"},
+	})
+	assertNoError(t, err)
 
 	_, err = client.MigrateRanges(t.Context())
 	assertNoError(t, err)

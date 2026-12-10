@@ -23,11 +23,14 @@ func TestUpdatePoolRangesInUseAndAtomicity(t *testing.T) {
 		wantCID []string
 	}{
 		{
-			name: "AC-1 AC-10 AC-20 AC-50 adds IPv4 range and removes unused range in place",
+			name: "AC-1 AC-10 AC-20 AC-50 substitutes a contained range within the final set",
 			update: func(current []NamedRange) []NamedRange {
-				return append(withoutRangeCIDR(current, "192.0.2.0/24"), namedRange("addition", "198.51.100.0/24"))
+				return append(
+					withoutRangeCIDR(current, "192.0.2.0/24"),
+					namedRange("addition", "192.0.2.128/25"),
+				)
 			},
-			wantCID: []string{"10.0.0.0/16", "198.51.100.0/24"},
+			wantCID: []string{"10.0.0.0/16", "192.0.2.128/25"},
 		},
 		{
 			name:   "AC-1 AC-2 adds IPv6 range in place",
