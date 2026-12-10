@@ -18,6 +18,17 @@ warning guidance must omit private backend configuration (Requirement AC-24).
 Existing command contracts below apply after the new gate allows access; doctor
 has its own reporting exception in the Requirement.
 
+[REQ-000015](../REQ-000015-reject-host-bits-and-zero-value/spec.md) extends
+ordinary allocation failure reporting. When the library returns one joined
+local-validation error for an `alloc create` request, the CLI treats the outer
+`invalid_request` result as one failure block: it prefixes that outer line with
+`ipam: `, prints every joined cause in deterministic newline-separated order on
+stderr, emits no successful allocation output, and adds the existing usage hint
+for status `2`. If the causes match `ErrInvalidArgument`, `ErrInvalidCIDR`, or
+both, status `2` wins for the aggregate; the current single-cause status and
+classification remain unchanged. This is a rendering extension to AC-38 and
+AC-46, not a new exit category or a change to output format selection.
+
 ## User journeys *(mandatory)*
 
 ### Journey 1 - Manage pools and allocations (Priority: P1)

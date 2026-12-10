@@ -15,6 +15,31 @@ that inventory is not exhaustive once this Requirement is delivered. New refusal
 diagnostics follow the Requirement's guidance and redaction criteria (AC-6,
 AC-24). Existing AC identifiers and evidence below describe baseline behavior.
 
+[REQ-000015](../REQ-000015-reject-host-bits-and-zero-value/spec.md) extends
+the `Client.Allocate` local-validation error contract without changing the
+existing error sentinels or existing AC identifiers. A single local validation
+failure is unchanged: it returns the same outer `OpError` fields, `Reason` and
+sentinel as today. In particular, metadata as the sole failure keeps
+`Reason == "invalid_metadata"`, so AC-35 and AC-36 continue to hold unchanged
+for that case.
+
+When ordinary allocation has two or more independent local failures, it returns
+one outer `OpError` with the existing operation, pool and allocation ID context,
+fixed `Reason == "invalid_request"`, and `Err == errors.Join(causes...)` in the
+deterministic order defined by the REQ-000015 contract. Each cause is an
+`*OpError` retaining its own reason, including `invalid_metadata`, and wrapping
+its own sentinel. `errors.Is` therefore matches every present sentinel, and
+callers can walk the joined causes to find a particular reason. AC-35 is read as
+follows for this overlay: a sole metadata failure has an outer
+`invalid_metadata` reason; in an aggregate, the metadata cause carries that
+reason. AC-36 applies to the aggregate's complete rendered text, not only its
+outer line: no rejected description, label key or label value appears anywhere.
+
+The aggregate keeps AC-2 through AC-4 on the outer operation/resource context.
+It renders the outer `OpError` followed by the joined causes in their existing
+newline-separated `errors.Join` order. The new `invalid_request` value is added
+to the `Reason` vocabulary below; no other baseline reason or sentinel changes.
+
 ## User journeys *(mandatory)*
 
 ### Journey 1 - Classify a failed operation (Priority: P1)
@@ -166,6 +191,9 @@ For pool lifecycle, allocation policy and allocation error conditions, this spec
   | `ErrUnsupportedSchema` | `ipam: unsupported schema` |
 
 - **`OpError`**: An exported error carrying string fields `Op` (operation), `Pool` (pool identifier), `ID` (allocation identifier) and `Reason` (optional reason), plus `Err` (underlying error). Its `Error` method provides diagnostic text and `Unwrap` exposes `Err`. `Reason` is a string rather than an exported enumeration; AC-20 through AC-36 record the emitted vocabulary and its error categories without promising future vocabulary stability.
+  The REQ-000015 proposed overlay adds `invalid_request` for a multi-cause
+  ordinary-allocation result; `invalid_metadata` then remains on the joined
+  metadata cause.
 - **`UnsupportedPoolsError`**: An exported error carrying `PoolIDs`, a list of pool identifiers omitted from an otherwise valid partial listing because of unsupported schema versions. Its error category is `ErrUnsupportedSchema`.
 
 ## Out of scope *(mandatory)*
