@@ -228,3 +228,84 @@ func TestRangeUpdateSamePoolRaceAC42FencesStaleCompleteSet(t *testing.T) {
 		assertRangeStateComplete(t, fixture.store, fixture.root.ID, want)
 	}
 }
+
+func TestRangeUpdateRecoveryFenceAC41AC42BlocksStaleCommit(t *testing.T) {
+	fixture := newRootRangeUpdateFixture(t, 4)
+	initial := readRootRangeState(t, fixture.store, fixture.root.ID)
+	desired, err := canonicalNamedRanges(append(
+		slices.Clone(fixture.root.Ranges), namedRange("abandoned", "198.51.100.0/24"),
+	), fixture.root.Family)
+	assertNoError(t, err)
+
+	recording := newRootRangeUpdateFaultStore(fixture.store, fixture.root.ID)
+	staleStore := newRangeStateCASGate(recording, fixture.root.ID, namedRangeCIDRs(desired))
+	staleResult := make(chan error, 1)
+
+	go func() {
+		_, updateErr := New(
+			staleStore, withoutPoolLocks(), WithMaxAttempts(1), WithSleeper(noSleep),
+		).UpdatePoolRanges(t.Context(), fixture.root.ID, desired)
+		staleResult <- updateErr
+	}()
+
+	<-staleStore.reached
+
+	registry := readRootRegistryForTest(t, fixture.store)
+	staleEntry := findRootRegistryEntry(t, registry, fixture.root.ID)
+
+	if staleEntry.State != rootPoolStateUpdating {
+		t.Fatalf("stale registry state = %q, want updating", staleEntry.State)
+	}
+
+	staleUpdate := rootRangeUpdateFromRegistryEntry(staleEntry)
+	recoverer := New(fixture.store, WithMaxAttempts(1), WithRand(fixedReader(21)), WithSleeper(noSleep))
+	assertNoError(t, recoverer.recoverRootPoolRangeUpdate(t.Context(), staleUpdate))
+
+	if err := recoverer.activateRootPoolRangeUpdate(t.Context(), staleUpdate); !errors.Is(err, ErrConflict) {
+		t.Fatalf("stale activation after recovery error = %v, want conflict", err)
+	}
+
+	other, err := fixture.client.CreatePool(t.Context(), PoolSpec{
+		ID: "overlap-owner", CIDRs: []netip.Prefix{netip.MustParsePrefix("198.51.100.0/24")},
+	})
+	assertNoError(t, err)
+
+	close(staleStore.resume)
+
+	if err := <-staleResult; !conflictReason(err, "contention") {
+		t.Fatalf("fenced stale update error = %v, want contention", err)
+	}
+
+	if writes := recording.stateRevisionWrites(staleUpdate.UpdateID); writes != 1 {
+		t.Fatalf("stale update CAS attempts = %d, want 1", writes)
+	}
+
+	assertRangeStateComplete(t, fixture.store, fixture.root.ID, initial)
+
+	freshDesired, err := canonicalNamedRanges(append(
+		slices.Clone(fixture.root.Ranges), namedRange("fresh", "203.0.113.0/24"),
+	), fixture.root.Family)
+	assertNoError(t, err)
+	updated, err := fixture.client.UpdatePoolRanges(t.Context(), fixture.root.ID, freshDesired)
+	assertNoError(t, err)
+
+	state := readRootRangeState(t, fixture.store, fixture.root.ID)
+	if state.RangeRevision == staleUpdate.UpdateID {
+		t.Fatal("later retry reused the fenced operation ID")
+	}
+
+	if !slices.Equal(updated.Ranges, freshDesired) {
+		t.Fatalf("fresh retry ranges = %v, want %v", updated.Ranges, freshDesired)
+	}
+
+	storedOther, err := fixture.client.GetPool(t.Context(), other.ID)
+	assertNoError(t, err)
+
+	if storedOther.CIDRs[0] != netip.MustParsePrefix("198.51.100.0/24") {
+		t.Fatalf("overlapping root ranges = %v", storedOther.CIDRs)
+	}
+
+	if err := recoverer.activateRootPoolRangeUpdate(t.Context(), staleUpdate); !errors.Is(err, ErrConflict) {
+		t.Fatalf("old operation reactivated after fresh retry: %v", err)
+	}
+}

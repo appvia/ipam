@@ -146,14 +146,6 @@ func (client *Client) finishRootPoolRangeUpdate(
 				}
 
 				if entry.State != rootPoolStateUpdating {
-					if (!activate && (slices.Equal(entry.CIDRs, update.SourceCIDRs) ||
-						slices.Equal(entry.CIDRs, update.DestinationCIDRs))) ||
-						(activate && slices.Equal(entry.CIDRs, update.DestinationCIDRs)) {
-						observed = true
-
-						return false, nil
-					}
-
 					return false, rootRangeOwnershipConflict(update, entry.UpdateID)
 				}
 
