@@ -82,7 +82,16 @@ func (client *Client) allocateWithStatus(
 		}
 	}
 
-	request, err := canonicalAllocationRequest(spec)
+	var request Request
+
+	var err error
+
+	if allowChildID {
+		request, err = canonicalAllocationRequest(spec)
+	} else {
+		request, err = strictAllocationRequest(spec)
+	}
+
 	if err != nil {
 		return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, ID: spec.ID, Err: err}
 	}
