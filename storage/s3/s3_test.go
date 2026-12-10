@@ -28,10 +28,16 @@ import (
 const testBucket = "bucket"
 
 func TestMain(m *testing.M) {
-	// Isolate the SDK from the developer's AWS configuration: static test
-	// credentials from the environment, no shared config files and no IMDS.
+	// Isolate the SDK from ambient proxies and the developer's AWS configuration:
+	// static test credentials from the environment, no shared config files and no IMDS.
 	// An integration run (build tag + IPAM_TEST_S3_* set) keeps the caller's
 	// credentials, which the fake servers accept as well.
+	for _, key := range []string{"NO_PROXY", "no_proxy"} {
+		if err := os.Setenv(key, "*"); err != nil {
+			panic(err)
+		}
+	}
+
 	if os.Getenv("IPAM_TEST_S3_ENDPOINT") != "" || os.Getenv("IPAM_TEST_S3_BUCKET") != "" {
 		os.Exit(m.Run())
 	}
