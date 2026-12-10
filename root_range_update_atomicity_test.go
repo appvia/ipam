@@ -5,11 +5,14 @@ package ipam
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"net/netip"
 	"reflect"
 	"slices"
 	"testing"
+
+	"github.com/appvia/ipam/storage"
 )
 
 func TestUpdatePoolRangesKnownStateConflictRollsBackOwnedReservation(t *testing.T) {
@@ -178,5 +181,155 @@ func TestUpdatePoolRangesOverlappingRootReservationWritesNothingToPoolState(t *t
 	if !bytes.Equal(storedBytes(t, fixture.store, poolKey(fixture.root.ID)), beforePool) ||
 		!bytes.Equal(storedBytes(t, fixture.store, allocationsKey(fixture.root.ID)), beforeState) {
 		t.Fatal("overlap changed pool state")
+	}
+}
+
+func TestUpdatePoolRangesAC15AC52FaultTrialsPreserveCompleteState(t *testing.T) {
+	for trial := range 100 {
+		boundary := []string{"reservation", "state", "activation"}[trial%3]
+		outcome := []string{"definite", "unknown-dropped", "unknown-landed"}[(trial/3)%3]
+
+		t.Run(fmt.Sprintf("trial-%03d-%s-%s", trial, boundary, outcome), func(t *testing.T) {
+			fixture := newRootRangeUpdateFixture(t, 4)
+			desired := append(
+				slices.Clone(fixture.root.Ranges), namedRange("addition", "198.51.100.0/24"),
+			)
+			canonical, err := canonicalNamedRanges(desired, 4)
+			assertNoError(t, err)
+
+			desired = canonical
+			initial := readRootRangeState(t, fixture.store, fixture.root.ID)
+			poolBefore := storedBytes(t, fixture.store, poolKey(fixture.root.ID))
+			store := &rangeUpdateBoundaryFaultStore{
+				Storage: fixture.store, poolID: fixture.root.ID, boundary: boundary, outcome: outcome,
+				stateWrites: map[string]int{},
+			}
+
+			updated, err := New(store, WithMaxAttempts(1), WithSleeper(noSleep)).UpdatePoolRanges(
+				t.Context(), fixture.root.ID, desired,
+			)
+			assertFaultTrialOutcome(t, boundary, outcome, desired, updated, err)
+
+			if !store.fired {
+				t.Fatal("fault boundary was not exercised")
+			}
+
+			assertNoError(t, New(fixture.store, WithMaxAttempts(1), WithSleeper(noSleep)).
+				recoverRootPoolRangeUpdates(t.Context()))
+
+			want := initial
+			if faultTrialCommits(boundary, outcome) {
+				want.Ranges = desired
+			}
+
+			assertRangeStateComplete(t, fixture.store, fixture.root.ID, want)
+
+			entry := findRootRegistryEntry(t, readRootRegistryForTest(t, fixture.store), fixture.root.ID)
+			if entry.State != rootPoolStateActive ||
+				!slices.Equal(entry.CIDRs, namedRangeCIDRs(want.Ranges)) || entry.UpdateID != "" {
+				t.Fatalf("registry after fault = %#v", entry)
+			}
+
+			if !bytes.Equal(storedBytes(t, fixture.store, poolKey(fixture.root.ID)), poolBefore) {
+				t.Fatal("range update changed the pool document")
+			}
+
+			for revision, writes := range store.stateWrites {
+				if writes != 1 {
+					t.Fatalf("state revision %q CAS attempts = %d, want exactly 1", revision, writes)
+				}
+			}
+		})
+	}
+}
+
+type rangeUpdateBoundaryFaultStore struct {
+	storage.Storage
+	poolID       string
+	boundary     string
+	outcome      string
+	registryPuts int
+	fired        bool
+	stateWrites  map[string]int
+}
+
+func (store *rangeUpdateBoundaryFaultStore) PutIfMatch(
+	ctx context.Context, key string, data []byte, version storage.Version,
+) (storage.Version, error) {
+	shouldFail := false
+
+	if key == allocationsKey(store.poolID) {
+		state, err := decodeAllocationsDocument(data, store.poolID)
+		if err != nil {
+			return "", err
+		}
+
+		store.stateWrites[state.RangeRevision]++
+		shouldFail = store.boundary == "state"
+	}
+
+	if key == rootPoolRegistryKey {
+		store.registryPuts++
+		shouldFail = store.boundary == "reservation" && store.registryPuts == 1 ||
+			store.boundary == "activation" && store.registryPuts == 2
+	}
+
+	if !store.fired && shouldFail {
+		store.fired = true
+		switch store.outcome {
+		case "definite":
+			return "", storage.ErrAccessDenied
+		case "unknown-dropped":
+			return "", storage.ErrUnknownOutcome
+		case "unknown-landed":
+			written, err := store.Storage.PutIfMatch(ctx, key, data, version)
+			if err != nil {
+				return "", err
+			}
+
+			return written, storage.ErrUnknownOutcome
+		default:
+			return "", fmt.Errorf("unknown test fault outcome %q", store.outcome)
+		}
+	}
+
+	return store.Storage.PutIfMatch(ctx, key, data, version)
+}
+
+func faultTrialCommits(boundary, outcome string) bool {
+	switch boundary {
+	case "reservation":
+		return outcome == "unknown-landed"
+	case "state":
+		return outcome == "unknown-landed"
+	case "activation":
+		return true
+	default:
+		return false
+	}
+}
+
+func assertFaultTrialOutcome(
+	t *testing.T,
+	boundary, outcome string,
+	desired []NamedRange,
+	updated Pool,
+	err error,
+) {
+	t.Helper()
+
+	commits := faultTrialCommits(boundary, outcome)
+	if commits {
+		assertNoError(t, err)
+
+		if !slices.Equal(updated.Ranges, desired) {
+			t.Fatalf("updated ranges = %v, want %v", updated.Ranges, desired)
+		}
+
+		return
+	}
+
+	if err == nil {
+		t.Fatal("fault trial unexpectedly succeeded")
 	}
 }

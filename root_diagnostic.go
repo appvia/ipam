@@ -30,8 +30,8 @@ const (
 	RootPoolDiagnosticSeverityWarn RootPoolDiagnosticSeverity = "warn"
 )
 
-// DiagnoseRootPools compares usable roots with the overlap registry without
-// creating, replacing or deleting stored state.
+// DiagnoseRootPools recovers abandoned range updates before comparing usable
+// roots with the overlap registry.
 func (client *Client) DiagnoseRootPools(ctx context.Context) ([]RootPoolDiagnostic, error) {
 	if err := validateClient(client); err != nil {
 		return nil, err
@@ -65,6 +65,30 @@ func (client *Client) DiagnoseRootPools(ctx context.Context) ([]RootPoolDiagnost
 	registry, err := decodeRootPoolRegistry(data)
 	if err != nil {
 		return nil, err
+	}
+
+	recovered, err := client.recoverRootPoolRangeUpdatesFromRegistry(ctx, registry)
+	if err != nil {
+		return nil, err
+	}
+
+	if recovered {
+		data, _, err = client.store.Get(ctx, rootPoolRegistryKey)
+		if err != nil {
+			return nil, fmt.Errorf("read recovered root pool registry: %w", err)
+		}
+
+		registry, err = decodeRootPoolRegistry(data)
+		if err != nil {
+			return nil, err
+		}
+
+		roots, err = client.usableRootPoolSnapshot(ctx)
+		if err != nil {
+			return nil, err
+		}
+
+		diagnostics = diagnoseRootPoolOverlaps(roots)
 	}
 
 	return append(diagnostics, diagnoseRootRegistry(roots, registry)...), nil

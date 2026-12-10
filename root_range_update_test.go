@@ -131,6 +131,54 @@ func TestRootRangeUpdateRegistryAC42ExactOwnerRollbackAndActivation(t *testing.T
 	}
 }
 
+func TestRootRangeUpdateRegistryAC42StaleFinishRejectsCIDRCoincidence(t *testing.T) {
+	t.Parallel()
+
+	base := memory.New()
+	pool := poolDocument{
+		Pool:        Pool{ID: "root", Family: 4, CIDRs: testPrefixes("10.0.0.0/24")},
+		Incarnation: "11111111111111111111111111111111",
+	}
+	destination := testPrefixes("10.0.0.0/24", "10.0.1.0/24")
+
+	seedRootRangeUpdateRegistry(t, base, rootPoolRegistryEntry{
+		PoolID: pool.ID, Incarnation: pool.Incarnation, Family: pool.Family,
+		CIDRs: slices.Clone(pool.CIDRs), State: rootPoolStateActive,
+	})
+	seedRootRangeState(t, base, reservationsDocument{
+		PoolID: pool.ID, Incarnation: pool.Incarnation, SchemaVersion: document.SchemaVersionV4,
+		Ranges: rangesFromPrefixes(pool.CIDRs), RangeRevision: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+		Allocations: map[string]Allocation{}, Released: map[netip.Prefix]time.Time{},
+	})
+
+	client := New(base, WithRand(fixedReader(13)), WithSleeper(noSleep))
+	stale, err := client.reserveRootPoolRangeUpdate(t.Context(), pool, destination)
+	assertNoError(t, err)
+	assertNoError(t, client.recoverRootPoolRangeUpdate(t.Context(), stale))
+
+	fresh, err := New(base, WithRand(fixedReader(14)), WithSleeper(noSleep)).reserveRootPoolRangeUpdate(
+		t.Context(), pool, destination,
+	)
+	assertNoError(t, err)
+	assertNoError(t, commitRootRangeUpdateState(t, base, fresh))
+	assertNoError(t, client.activateRootPoolRangeUpdate(t.Context(), fresh))
+
+	for name, finish := range map[string]func() error{
+		"activation": func() error { return client.activateRootPoolRangeUpdate(t.Context(), stale) },
+		"rollback":   func() error { return client.rollbackRootPoolRangeUpdate(t.Context(), stale) },
+	} {
+		if err := finish(); !errors.Is(err, ErrConflict) {
+			t.Fatalf("stale %s error = %v, want conflict", name, err)
+		}
+	}
+
+	entry := findRootRegistryEntry(t, readRootRegistryForTest(t, base), pool.ID)
+	if entry.UpdateID != "" || entry.State != rootPoolStateActive ||
+		!slices.Equal(entry.CIDRs, destination) {
+		t.Fatalf("stale finish changed fresh registry owner: %#v", entry)
+	}
+}
+
 func TestRootRangeUpdateRegistryAC42RejectsMissingRollbackOwner(t *testing.T) {
 	base := memory.New()
 	seedRootRangeUpdateRegistry(t, base)

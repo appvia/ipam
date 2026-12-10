@@ -129,17 +129,29 @@ func (client *Client) recoverRootPoolRangeUpdates(ctx context.Context) error {
 		return err
 	}
 
+	_, err = client.recoverRootPoolRangeUpdatesFromRegistry(ctx, registry)
+
+	return err
+}
+
+func (client *Client) recoverRootPoolRangeUpdatesFromRegistry(
+	ctx context.Context, registry rootPoolRegistry,
+) (bool, error) {
+	recovered := false
+
 	for _, entry := range registry.Roots {
 		if entry.State != rootPoolStateUpdating {
 			continue
 		}
 
 		if err := client.recoverRootPoolRangeUpdate(ctx, rootRangeUpdateFromRegistryEntry(entry)); err != nil {
-			return err
+			return false, err
 		}
+
+		recovered = true
 	}
 
-	return nil
+	return recovered, nil
 }
 
 func rootRegistryOwnsRangeUpdate(registry rootPoolRegistry, update rootPoolRangeUpdate) bool {
