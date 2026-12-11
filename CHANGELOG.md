@@ -8,6 +8,18 @@ All notable changes to this project are documented here. The format follows
 
 ### Changed
 
+- **Breaking change:** allocation requests with host bits or an omitted
+  allocation mode now fail instead of being silently normalized or interpreted
+  as a whole-address-space request. Resubmit host-bit ranges as their canonical
+  network, for example `192.0.2.1/24` as `192.0.2.0/24`, and select an explicit
+  mode for every allocation request, such as `--prefix-length 24` or
+  `--cidr 198.51.100.0/24`. Deliberately request a whole address family with
+  the explicit canonical range `0.0.0.0/0` or `::/0`. Before deploying this
+  release, audit callers and the dependent Terraform provider; both library
+  and CLI behavior are breaking, and the provider-compatible release must be
+  coordinated with library and CLI upgrades so migrated callers and the
+  provider do not disagree about accepted allocation inputs.
+
 - Allocation state is migrating from `reservations/<pool-id>.json` to
   version-3 `allocations/<pool-id>.json` through the explicit, idempotent
   `ipam migrate allocations --confirm-no-legacy-writers` command. The bridge
