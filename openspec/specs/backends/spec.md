@@ -4,6 +4,14 @@
 
 Backends give the IPAM library and CLI a place to keep pool and allocation documents. A caller selects memory, a local directory, Amazon S3 or Azure Blob Storage with one backend URL or by constructing a backend directly, and every backend offers the same conditional create, replace, delete and list operations so concurrent writers never silently overwrite each other. Endpoints outside the verified support boundary are refused unless the caller explicitly accepts the risk.
 
+| Backend URL | Stores in | Support |
+| --- | --- | --- |
+| `mem://` | memory | verified |
+| `file://<directory>` | a local directory | verified |
+| `s3://<bucket>[/<prefix>]` | an S3 bucket; optional `region`, `endpoint` and `path_style` | verified with no endpoint or an `*.amazonaws.com` or `*.amazonaws.com.cn` endpoint; unverified otherwise |
+| `azblob://<account host>/<container>[/<prefix>]` | an Azure Blob container, with a configured credential | verified |
+| `azblob://<container>[/<prefix>]` | a local Azure Blob emulator, from `AZURE_STORAGE_CONNECTION_STRING` | unverified |
+
 ## Requirements
 
 ### Requirement: Open storage from a backend URL [BACKENDS-R001]

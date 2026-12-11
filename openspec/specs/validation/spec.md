@@ -4,6 +4,15 @@
 
 Input validation checks pool identifiers, CIDRs, allocation identities, allocation requests and caller metadata before the library or CLI changes stored state. Pool CIDRs are canonicalized on creation, while allocation requests must already be canonical and must select an explicit allocation mode. Stored allocation records are checked for consistency with their pool when they are read.
 
+| Input | Accepted when | Otherwise |
+| --- | --- | --- |
+| Pool ID | it matches `^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$` | `ErrInvalidArgument` |
+| Allocation ID | a canonical lowercase hyphenated UUID, or a reserved carve-out ID | `ErrInvalidArgument` |
+| Pool CIDRs | valid, non-empty, one address family, not overlapping; host bits are cleared on create | `ErrInvalidCIDR` for an invalid prefix |
+| Allocation request | it selects exactly one of a prefix length or an explicit range | `ErrInvalidArgument` |
+| Explicit allocation range | it has no host bits | `ErrInvalidCIDR`, naming the masked network |
+| Description and labels | within the metadata limits | `ErrInvalidArgument` |
+
 ## Requirements
 
 ### Requirement: Pool identifier format [VALIDATION-R001]

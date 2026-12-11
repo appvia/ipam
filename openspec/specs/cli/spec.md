@@ -4,6 +4,16 @@
 
 The `ipam` command-line interface exposes pool, named-range, allocation, policy, migration and version operations to operators and automation without writing a Go program. It selects a storage backend from a flag or environment variable, prints records as a table or JSON, and maps failures to stable exit statuses. It refuses an unverified backend unless the operator consents. The `doctor` command diagnoses a backend's support classification, reachability, data protection, namespace compatibility, root-pool overlap, per-pool write access and fragmentation without changing stored data.
 
+| Exit status | Meaning |
+| --- | --- |
+| `0` | success |
+| `1` | any other failure, including an unsupported schema and an interrupted operation |
+| `2` | usage error or invalid input |
+| `3` | not found |
+| `4` | conflict, including retry contention |
+| `5` | pool exhausted, including strict cooldown |
+| `6` | a failed `doctor` check |
+
 ## Requirements
 
 ### Requirement: Backend selection [CLI-R001]

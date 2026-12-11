@@ -4,6 +4,15 @@
 
 The library lets independent clients and processes share one store of pools and allocations without a shared application lock. It coordinates every change through conditional storage writes, retries contended work within a configurable attempt budget and jittered backoff, and resolves lost write responses by re-reading state. Callers can inject clocks, entropy, sleepers and ID generators, and recover safely after interrupted writers.
 
+| Setting | Default | Change with |
+| --- | --- | --- |
+| Attempt budget | 8 attempts | `WithMaxAttempts` |
+| Retry wait | full jitter in an exponentially growing window between a base and a cap | `WithBackoff` |
+| Clock | library default | `WithClock` |
+| Entropy | library default | `WithRand` |
+| Sleeper | library default | `WithSleeper` |
+| Allocation ID generator | lowercase UUIDv7 | `WithIDGenerator` |
+
 ## Requirements
 
 ### Requirement: Safe sharing between independent writers [CONCURRENCY-R001]

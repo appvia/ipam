@@ -4,6 +4,11 @@
 
 Pools let callers create, read, list, update and delete named, single-family address pools, either as root pools from explicit CIDRs or as child pools carved from a parent. Root pools in one store and address family never overlap, their named ranges can be added, removed, changed or renamed in place without disturbing existing use, and pool statistics report utilisation and fragmentation without changing stored state.
 
+| Pool | Created from | Named range updates |
+| --- | --- | --- |
+| Root | explicit CIDRs of one address family that overlap no other root pool in the store | add, remove, change, widen and rename in place, while no address in use is removed |
+| Child | one carve-out from a usable parent, by prefix length or explicit CIDR | not supported |
+
 ## Requirements
 
 ### Requirement: Root pool creation [POOLS-R001]

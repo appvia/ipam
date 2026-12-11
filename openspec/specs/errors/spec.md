@@ -4,6 +4,25 @@
 
 The error contract gives Go library callers stable public error identities and contextual error types so they can classify a failed operation without parsing message text. Sentinel errors identify the category through `errors.Is`, `OpError` adds operation, pool, allocation and reason context, and `UnsupportedPoolsError` reports pools omitted from an otherwise valid listing. Allocation diagnostics name the network facts a caller needs to correct a request while omitting pool and caller metadata.
 
+| Sentinel | Means |
+| --- | --- |
+| `ErrNotFound` | the pool or allocation does not exist |
+| `ErrConflict` | a state or identity conflict |
+| `ErrPoolExhausted` | no free CIDR matches the request |
+| `ErrInvalidCIDR` | malformed or inconsistent CIDR data |
+| `ErrInvalidArgument` | an invalid argument other than a CIDR |
+| `ErrUnsupportedSchema` | a stored document has an unknown schema version |
+
+| `OpError.Reason` | Matches | When |
+| --- | --- | --- |
+| `pool_exists` | `ErrConflict` | creation finds a different pool with the same ID |
+| `pool_not_empty` | `ErrConflict` | deletion finds live allocations or carve-outs |
+| `pool_in_use` | `ErrConflict` | release targets a carve-out its child pool still claims |
+| `id_reused` | `ErrConflict` | an allocation ID is reused for a different request |
+| `overlap` | `ErrConflict` | an explicit CIDR overlaps a live allocation |
+| `cooldown` | `ErrPoolExhausted` | only cooling space fits the request |
+| `pool_incomplete` | `ErrConflict` on create, `ErrNotFound` otherwise | attempts run out while an incomplete pool remains |
+
 ## Requirements
 
 ### Requirement: Public sentinel errors [ERRORS-R001]

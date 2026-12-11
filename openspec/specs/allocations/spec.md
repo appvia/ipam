@@ -4,6 +4,11 @@
 
 Allocations reserve non-overlapping CIDRs from a pool, either the next free aligned prefix of a requested length or an explicit CIDR. Callers can supply an allocation ID so repeating a request returns the existing reservation, and they can retrieve, list, annotate and release allocations. Carve-outs that back child pools are visible as allocations and can be released only through a guarded recovery path.
 
+| Request | Reserves | Fails with |
+| --- | --- | --- |
+| Prefix length | an aligned free CIDR of that length within one pool CIDR, placed by the pool's policy | `ErrPoolExhausted` when none fits |
+| Explicit CIDR | that canonical CIDR, when it lies within one same-family pool CIDR | `ErrConflict` with reason `overlap` when it intersects a live allocation |
+
 ## Requirements
 
 ### Requirement: Allocate by prefix length [ALLOCATIONS-R001]

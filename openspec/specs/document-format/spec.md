@@ -4,6 +4,12 @@
 
 Defines the JSON documents the library persists for pools and their allocation state, so that any client can read back identities, CIDRs, requests, policy fields and metadata written by another. Pool documents use schema versions 1 and 2, legacy reservations documents use versions 1 and 2, and migrated allocations documents use version 3. Reading rejects unsupported versions and malformed contents with recognisable sentinel errors instead of guessing.
 
+| Document | Path | Versions |
+| --- | --- | --- |
+| pool | `pools/<pool-id>.json` | 1 for `lowest`, without `strategy`; 2 for `best-fit`, with `strategy` |
+| legacy reservations | `reservations/<pool-id>.json` | 1 with cooldown disabled and no release records; 2 with `cooldown` and `released` |
+| allocations | `allocations/<pool-id>.json` | 3, written only by `ipam migrate allocations` |
+
 ## Requirements
 
 ### Requirement: Pool document round trip [DOCUMENT-FORMAT-R001]
