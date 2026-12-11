@@ -2,4 +2,9 @@
 # Managed by appvia/agentic-delivery (repo-sync). Lines outside this block are yours.
 * @appvia/ipam-delivery
 specs/** @appvia/ipam-product-owners @appvia/ipam-tech-leads
+openspec/specs/** @appvia/ipam-tech-leads
+openspec/changes/** @appvia/ipam-product-owners
+openspec/changes/**/design.md @appvia/ipam-tech-leads
+openspec/changes/**/threat-model.md @appvia/ipam-tech-leads
+openspec/changes/**/tasks.md @appvia/ipam-product-owners @appvia/ipam-tech-leads
 # END agentic-delivery
