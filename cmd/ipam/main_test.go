@@ -1412,18 +1412,6 @@ func TestAllocCreateAC20AcceptsCanonicalMappedIPv4(t *testing.T) {
 	}
 
 	id := ipam.NewAllocationID()
-
-	direct, err := client.Allocate(t.Context(), "prod", ipam.AllocationSpec{
-		ID: id, CIDR: netip.MustParsePrefix("::ffff:192.0.2.0/120"),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if direct.CIDR != netip.MustParsePrefix("192.0.2.0/24") {
-		t.Fatalf("direct mapped allocation CIDR = %s, want native IPv4", direct.CIDR)
-	}
-
 	h := &harness{
 		t: t, backend: "mem://", env: map[string]string{},
 		open: func(context.Context, string) (*ipam.Client, error) { return client, nil },
@@ -1432,7 +1420,17 @@ func TestAllocCreateAC20AcceptsCanonicalMappedIPv4(t *testing.T) {
 
 	allocation := decodeObject(t, out)
 	if allocation["cidr"] != "192.0.2.0/24" || allocation["id"] != id {
-		t.Fatalf("CLI mapped allocation = %v, want native IPv4 replay", allocation)
+		t.Fatalf("CLI mapped allocation = %v, want fresh native IPv4 allocation", allocation)
+	}
+
+	allocations, err := client.ListAllocations(t.Context(), "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(allocations) != 1 || allocations[0].ID != id ||
+		allocations[0].CIDR != netip.MustParsePrefix("192.0.2.0/24") {
+		t.Fatalf("stored allocations = %#v, want one converted CLI allocation", allocations)
 	}
 }
 
