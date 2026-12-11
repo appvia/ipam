@@ -1249,6 +1249,242 @@ func TestAllocCreateReportsAllLocalValidationErrors(t *testing.T) {
 	}
 }
 
+func TestAllocCreateAC8AndAC10HostBitDiagnosis(t *testing.T) {
+	tests := []struct {
+		name       string
+		poolCIDR   string
+		submitted  string
+		correction string
+	}{
+		{
+			name:       "AC-8 and AC-10 IPv4",
+			poolCIDR:   "192.0.2.0/24",
+			submitted:  "192.0.2.129/24",
+			correction: "192.0.2.0/24",
+		},
+		{
+			name:       "AC-8 and AC-10 IPv6",
+			poolCIDR:   "2001:db8::/64",
+			submitted:  "2001:db8::abcd/64",
+			correction: "2001:db8::/64",
+		},
+		{
+			name:       "AC-20 mapped IPv4",
+			poolCIDR:   "192.0.2.0/24",
+			submitted:  "::ffff:192.0.2.129/120",
+			correction: "192.0.2.0/24",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			base := memory.New()
+
+			client := ipam.New(base)
+			if _, err := client.CreatePool(t.Context(), ipam.PoolSpec{
+				ID: "prod", CIDRs: []netip.Prefix{netip.MustParsePrefix(test.poolCIDR)},
+			}); err != nil {
+				t.Fatal(err)
+			}
+
+			id := ipam.NewAllocationID()
+			store := &recordingStore{Storage: base}
+
+			_, directErr := ipam.New(store).Allocate(t.Context(), "prod", ipam.AllocationSpec{
+				ID: id, CIDR: netip.MustParsePrefix(test.submitted),
+			})
+			if !errors.Is(directErr, ipam.ErrInvalidCIDR) {
+				t.Fatalf("library error = %v, want ErrInvalidCIDR", directErr)
+			}
+
+			h := &harness{
+				t: t, backend: "mem://", env: map[string]string{},
+				open: func(context.Context, string) (*ipam.Client, error) {
+					return ipam.New(store), nil
+				},
+			}
+
+			res := h.run("alloc", "create", "prod", "--cidr", test.submitted, "--id", id)
+			if res.code != exitUsage {
+				t.Fatalf("exit %d, want %d; stderr %q", res.code, exitUsage, res.stderr)
+			}
+
+			if want := "ipam: " + directErr.Error() + "\nRun 'ipam --help' for usage.\n"; res.stderr != want {
+				t.Fatalf("stderr = %q, want exact library diagnosis %q", res.stderr, want)
+			}
+
+			if res.stdout != "" {
+				t.Fatalf("stdout = %q, want no allocation result", res.stdout)
+			}
+
+			if strings.Count(res.stderr, test.correction) != 1 {
+				t.Fatalf("stderr %q names correction %q other than once", res.stderr, test.correction)
+			}
+
+			if len(store.calls) != 0 {
+				t.Fatalf("storage calls = %v, want none", store.calls)
+			}
+		})
+	}
+}
+
+func TestAllocCreateAC9AndAC11MissingMode(t *testing.T) {
+	t.Run("AC-9 and AC-11 no selector flag", func(t *testing.T) {
+		store := &recordingStore{Storage: memory.New()}
+		opens := 0
+		h := &harness{
+			t: t, backend: "mem://", env: map[string]string{},
+			open: func(context.Context, string) (*ipam.Client, error) {
+				opens++
+
+				return ipam.New(store), nil
+			},
+		}
+
+		res := h.run("alloc", "create", "prod")
+		if res.code != exitUsage || res.stdout != "" ||
+			!strings.Contains(res.stderr, "exactly one of --prefix-length or --cidr") {
+			t.Fatalf("no-selector result = %+v", res)
+		}
+
+		if opens != 0 || len(store.calls) != 0 {
+			t.Fatalf("opens = %d, storage calls = %v, want none", opens, store.calls)
+		}
+	})
+
+	t.Run("AC-9 explicit prefix length zero", func(t *testing.T) {
+		store := &recordingStore{Storage: memory.New()}
+		opens := 0
+		h := &harness{
+			t: t, backend: "mem://", env: map[string]string{},
+			open: func(context.Context, string) (*ipam.Client, error) {
+				opens++
+
+				return ipam.New(store), nil
+			},
+		}
+
+		res := h.run("alloc", "create", "prod", "--prefix-length", "0", "--id", ipam.NewAllocationID())
+		if res.code != exitUsage || res.stdout != "" || !strings.Contains(res.stderr, "allocation mode is required") {
+			t.Fatalf("explicit-zero result = %+v", res)
+		}
+
+		if opens != 1 || len(store.calls) != 0 {
+			t.Fatalf("opens = %d, storage calls = %v, want one open and no state access", opens, store.calls)
+		}
+	})
+}
+
+func TestAllocCreateAC17SelectorShapePrecedesCIDRValidation(t *testing.T) {
+	store := &recordingStore{Storage: memory.New()}
+	opens := 0
+	h := &harness{
+		t: t, backend: "mem://", env: map[string]string{},
+		open: func(context.Context, string) (*ipam.Client, error) {
+			opens++
+
+			return ipam.New(store), nil
+		},
+	}
+
+	res := h.run(
+		"alloc", "create", "prod", "--prefix-length", "24", "--cidr", "192.0.2.129/24",
+	)
+	if res.code != exitUsage || res.stdout != "" ||
+		!strings.Contains(res.stderr, "exactly one of --prefix-length or --cidr") {
+		t.Fatalf("selector-shape result = %+v", res)
+	}
+
+	if strings.Contains(res.stderr, "192.0.2.0/24") || opens != 0 || len(store.calls) != 0 {
+		t.Fatalf("selector-shape result speculatively validated CIDR: %+v, opens %d, calls %v",
+			res, opens, store.calls)
+	}
+}
+
+func TestAllocCreateAC20AcceptsCanonicalMappedIPv4(t *testing.T) {
+	base := memory.New()
+
+	client := ipam.New(base)
+	if _, err := client.CreatePool(t.Context(), ipam.PoolSpec{
+		ID: "prod", CIDRs: []netip.Prefix{netip.MustParsePrefix("192.0.2.0/24")},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	id := ipam.NewAllocationID()
+	h := &harness{
+		t: t, backend: "mem://", env: map[string]string{},
+		open: func(context.Context, string) (*ipam.Client, error) { return client, nil },
+	}
+	out := h.ok("alloc", "create", "prod", "--cidr", "::ffff:192.0.2.0/120", "--id", id, "-o", "json")
+
+	allocation := decodeObject(t, out)
+	if allocation["cidr"] != "192.0.2.0/24" || allocation["id"] != id {
+		t.Fatalf("CLI mapped allocation = %v, want fresh native IPv4 allocation", allocation)
+	}
+
+	allocations, err := client.ListAllocations(t.Context(), "prod")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(allocations) != 1 || allocations[0].ID != id ||
+		allocations[0].CIDR != netip.MustParsePrefix("192.0.2.0/24") {
+		t.Fatalf("stored allocations = %#v, want one converted CLI allocation", allocations)
+	}
+}
+
+func TestAllocCreateReportsJoinedMissingModeWithoutStateAccess(t *testing.T) {
+	store := &recordingStore{Storage: memory.New()}
+	h := &harness{
+		t: t, backend: "mem://", env: map[string]string{},
+		open: func(context.Context, string) (*ipam.Client, error) { return ipam.New(store), nil },
+	}
+	rejectedDescription := strings.Repeat("private-description", 80)
+
+	res := h.run(
+		"alloc", "create", "Invalid Pool",
+		"--prefix-length", "0",
+		"--id", "not-a-uuid",
+		"--description", rejectedDescription,
+		"--label", "private-label=private-value",
+	)
+	if res.code != exitUsage {
+		t.Fatalf("exit %d, want %d; stderr %q", res.code, exitUsage, res.stderr)
+	}
+
+	if res.stdout != "" {
+		t.Fatalf("stdout = %q, want no allocation result", res.stdout)
+	}
+
+	markers := []string{
+		`(invalid_request)`,
+		`pool ID "Invalid Pool"`,
+		`allocation ID "not-a-uuid"`,
+		"description exceeds 1024 bytes",
+		"allocation mode is required",
+	}
+	last := -1
+
+	for _, marker := range markers {
+		position := strings.Index(res.stderr, marker)
+		if position <= last {
+			t.Fatalf("stderr %q does not render %q after its predecessor", res.stderr, marker)
+		}
+
+		last = position
+	}
+
+	if strings.Contains(res.stderr, rejectedDescription) || strings.Contains(res.stderr, "private-label") ||
+		strings.Contains(res.stderr, "private-value") {
+		t.Fatalf("stderr %q renders rejected metadata", res.stderr)
+	}
+
+	if len(store.calls) != 0 {
+		t.Fatalf("storage calls = %v, want none", store.calls)
+	}
+}
+
 // fileURL turns a directory into a file URL that parses on every OS: on Windows
 // C:\dir becomes file:///C:/dir.
 func fileURL(dir string) string {
