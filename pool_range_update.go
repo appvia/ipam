@@ -15,11 +15,14 @@ import (
 )
 
 // UpdatePoolRanges replaces the complete named range set of a migrated root
-// pool. The successful authoritative-state CAS is the commit point.
+// pool. The optional expected source prevents a delta resolved from an earlier
+// read from replacing newer ranges. The successful authoritative-state CAS is
+// the commit point.
 func (client *Client) UpdatePoolRanges(
 	ctx context.Context,
 	poolID string,
 	desired []NamedRange,
+	expectedSource ...[]NamedRange,
 ) (Pool, error) {
 	if err := validateClient(client); err != nil {
 		return Pool{}, err
@@ -48,6 +51,10 @@ func (client *Client) UpdatePoolRanges(
 			Reason: "range_migration_required",
 			Err:    fmt.Errorf("range migration must complete before ranges can change: %w", ErrConflict),
 		}
+	}
+
+	if err := validateRangeUpdateSource(poolID, expectedSource, state.Ranges); err != nil {
+		return Pool{}, err
 	}
 
 	desired, err = canonicalNamedRanges(desired, pool.Family)
@@ -84,6 +91,10 @@ func (client *Client) UpdatePoolRanges(
 			Reason: "range_migration_required",
 			Err:    fmt.Errorf("range migration must complete before ranges can change: %w", ErrConflict),
 		}
+	}
+
+	if err := validateRangeUpdateSource(poolID, expectedSource, state.Ranges); err != nil {
+		return Pool{}, err
 	}
 
 	if err := validateRangeUse(destinationCIDRs, state.Allocations); err != nil {
@@ -191,6 +202,28 @@ func validateRangeUse(destination []netip.Prefix, allocations map[string]Allocat
 				RangeReasonInUse,
 				fmt.Errorf("allocation %q CIDR %s is outside the final range set: %w", id, allocation.CIDR, ErrConflict),
 			)
+		}
+	}
+
+	return nil
+}
+
+func validateRangeUpdateSource(poolID string, expected [][]NamedRange, current []NamedRange) error {
+	if len(expected) == 0 {
+		return nil
+	}
+
+	if len(expected) != 1 {
+		return &OpError{
+			Op: "update pool ranges", Pool: poolID, Reason: RangeReasonInvalidRequest,
+			Err: fmt.Errorf("only one expected source range set is allowed: %w", ErrInvalidArgument),
+		}
+	}
+
+	if !slices.Equal(current, expected[0]) {
+		return &OpError{
+			Op: "update pool ranges", Pool: poolID, Reason: "range_update_conflict",
+			Err: fmt.Errorf("pool ranges changed after the caller read them: %w", ErrConflict),
 		}
 	}
 

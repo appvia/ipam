@@ -54,6 +54,7 @@ type cooldownJSON struct {
 type poolJSON struct {
 	ID          string            `json:"id"`
 	Family      int               `json:"family"`
+	Ranges      map[string]string `json:"ranges"`
 	CIDRs       []string          `json:"cidrs"`
 	Parent      *parentJSON       `json:"parent,omitempty"`
 	Description string            `json:"description"`
@@ -97,10 +98,17 @@ func toPoolJSON(pool ipam.Pool) poolJSON {
 	out := poolJSON{
 		ID:          pool.ID,
 		Family:      pool.Family,
+		Ranges:      make(map[string]string, len(pool.Ranges)),
 		CIDRs:       make([]string, 0, len(pool.CIDRs)),
 		Description: pool.Description,
 		Labels:      pool.Labels,
 		Strategy:    string(pool.Policy.Strategy),
+	}
+
+	for _, named := range pool.Ranges {
+		if named.Request.CIDR.IsValid() {
+			out.Ranges[named.Name] = named.Request.CIDR.String()
+		}
 	}
 
 	if pool.Policy.Cooldown.Mode != ipam.CooldownNone {
@@ -156,7 +164,7 @@ func (c *cli) printPools(pools []ipam.Pool, single bool) error {
 	}
 
 	table := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "ID\tFAMILY\tCIDRS\tPARENT\tSTRATEGY\tCOOLDOWN\tDESCRIPTION\tLABELS")
+	_, _ = fmt.Fprintln(table, "ID\tFAMILY\tRANGES\tCIDRS\tPARENT\tSTRATEGY\tCOOLDOWN\tDESCRIPTION\tLABELS")
 
 	for _, pool := range pools {
 		item := toPoolJSON(pool)
@@ -171,8 +179,8 @@ func (c *cli) printPools(pools []ipam.Pool, single bool) error {
 			cooldown = item.Cooldown.Mode + " " + item.Cooldown.Duration
 		}
 
-		_, _ = fmt.Fprintf(table, "%s\tIPv%d\t%s\t%s\t%s\t%s\t%s\t%s\n",
-			item.ID, item.Family, strings.Join(item.CIDRs, ","), parent,
+		_, _ = fmt.Fprintf(table, "%s\tIPv%d\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n",
+			item.ID, item.Family, formatRanges(item.Ranges), strings.Join(item.CIDRs, ","), parent,
 			item.Strategy, cooldown, dash(item.Description), formatLabels(item.Labels))
 	}
 
@@ -215,6 +223,20 @@ func (c *cli) printMigrationReport(report ipam.MigrationReport) error {
 	return err
 }
 
+func (c *cli) printRangeMigrationReport(report ipam.RangeMigrationReport) error {
+	if c.output == "json" {
+		return writeJSON(c.stdout, report)
+	}
+
+	table := tabwriter.NewWriter(c.stdout, 0, 4, 2, ' ', 0)
+	_, _ = fmt.Fprintln(table, "MIGRATED\tUNCHANGED\tCONFLICTED\tUNRESOLVED")
+	_, _ = fmt.Fprintf(table, "%s\t%s\t%s\t%s\n",
+		formatReportIDs(report.Migrated), formatReportIDs(report.Unchanged),
+		formatReportIDs(report.Conflicted), formatReportIDs(report.Unresolved))
+
+	return table.Flush()
+}
+
 func formatLabels(labels map[string]string) string {
 	if len(labels) == 0 {
 		return "-"
@@ -226,6 +248,27 @@ func formatLabels(labels map[string]string) string {
 	}
 
 	return strings.Join(pairs, ",")
+}
+
+func formatRanges(ranges map[string]string) string {
+	if len(ranges) == 0 {
+		return "-"
+	}
+
+	entries := make([]string, 0, len(ranges))
+	for _, name := range slices.Sorted(maps.Keys(ranges)) {
+		entries = append(entries, name+"="+ranges[name])
+	}
+
+	return strings.Join(entries, ",")
+}
+
+func formatReportIDs(ids []string) string {
+	if len(ids) == 0 {
+		return "-"
+	}
+
+	return strings.Join(ids, ",")
 }
 
 func dash(value string) string {

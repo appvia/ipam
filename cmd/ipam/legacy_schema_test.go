@@ -93,6 +93,7 @@ func TestOlderCLIRejectsMigratedReadAndUpdateAC44AC45(t *testing.T) {
 	}{
 		{name: "read", args: []string{"pool", "get", "prod-main"}},
 		{name: "update", args: []string{"pool", "update", "prod-main", "--description", "changed"}},
+		{name: "range update", args: []string{"pool", "update", "prod-main", "--add-range", "new=10.2.0.0/24"}},
 	}
 
 	fixtures := []string{"pool_v3.json", "pool_v2.json"}
