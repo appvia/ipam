@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/netip"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -109,9 +110,45 @@ Exit codes: 0 ok, 1 error, 2 usage, 3 not found, 4 conflict, 5 pool exhausted,
 
 func (c *cli) migrateCommand() *cobra.Command {
 	migrate := &cobra.Command{Use: "migrate", Short: "Run explicit storage migrations", RunE: groupRun}
-	migrate.AddCommand(c.migrateAllocationsCommand())
+	migrate.AddCommand(c.migrateAllocationsCommand(), c.migrateRangesCommand())
 
 	return migrate
+}
+
+func (c *cli) migrateRangesCommand() *cobra.Command {
+	var confirmed bool
+
+	cmd := &cobra.Command{
+		Use:   "ranges --confirm-all-clients-upgraded",
+		Short: "Migrate pool CIDRs to explicit named ranges",
+		Long: `Migrate every pool and the root registry to the named-range schemas.
+
+Stop every writer that has not been upgraded before running this command. The
+migration is explicit and idempotent; reads never persist it.`,
+		Args: cobra.NoArgs,
+		RunE: c.leaf(func(cmd *cobra.Command, _ []string) error {
+			if !confirmed {
+				return usagef("migration requires --confirm-all-clients-upgraded")
+			}
+
+			client, err := c.client(cmd)
+			if err != nil {
+				return err
+			}
+
+			report, migrateErr := client.MigrateRanges(cmd.Context())
+			if outputErr := c.printRangeMigrationReport(report); outputErr != nil {
+				return errors.Join(migrateErr, outputErr)
+			}
+
+			return migrateErr
+		}),
+	}
+
+	cmd.Flags().BoolVar(&confirmed, "confirm-all-clients-upgraded", false,
+		"confirm every client that can write this store is upgraded")
+
+	return cmd
 }
 
 func (c *cli) migrateAllocationsCommand() *cobra.Command {
@@ -451,12 +488,12 @@ func (c *cli) poolUpdateCommand() *cobra.Command {
 		meta       metadataFlags
 		policy     policyFlags
 		noCooldown bool
+		ranges     rangeUpdateFlags
 	)
 
 	cmd := &cobra.Command{
-		Use: "update <id> [--description TEXT] [--label k=v...] [--strategy S] " +
-			"[--cooldown D --cooldown-mode M | --no-cooldown]",
-		Short: "Update a pool's description, labels, strategy or cooldown (--label replaces the whole label set)",
+		Use:   "update <id> [range flags | policy/metadata flags]",
+		Short: "Update a pool's ranges, description, labels, strategy or cooldown",
 		Args:  cobra.ExactArgs(1),
 		RunE: c.leaf(func(cmd *cobra.Command, args []string) error {
 			flags := cmd.Flags()
@@ -464,13 +501,18 @@ func (c *cli) poolUpdateCommand() *cobra.Command {
 			cooldownSet := flags.Changed("cooldown") || flags.Changed("cooldown-mode")
 			metaChange := flags.Changed("description") || flags.Changed("label")
 			policyChange := flags.Changed("strategy") || cooldownSet || noCooldown
+			rangeChange := ranges.changed(cmd)
 
 			if noCooldown && cooldownSet {
 				return usagef("--no-cooldown cannot be combined with --cooldown or --cooldown-mode")
 			}
 
-			if !metaChange && !policyChange {
-				return usagef("nothing to update: pass --description, --label, --strategy, --cooldown with --cooldown-mode, or --no-cooldown")
+			if rangeChange && (metaChange || policyChange) {
+				return usagef("range flags cannot be combined with policy or metadata flags")
+			}
+
+			if !metaChange && !policyChange && !rangeChange {
+				return usagef("nothing to update: pass a range, metadata or policy change")
 			}
 
 			labels, err := parseLabels(meta.labels)
@@ -523,6 +565,20 @@ func (c *cli) poolUpdateCommand() *cobra.Command {
 				}
 			}
 
+			if rangeChange {
+				desired, err := ranges.resolve(current.Ranges)
+				if err != nil {
+					return err
+				}
+
+				updated, err := client.UpdatePoolRanges(cmd.Context(), args[0], desired, current.Ranges)
+				if err != nil {
+					return err
+				}
+
+				return c.printPools([]ipam.Pool{updated}, true)
+			}
+
 			updated, err := client.GetPool(cmd.Context(), args[0])
 			if err != nil {
 				return err
@@ -534,9 +590,192 @@ func (c *cli) poolUpdateCommand() *cobra.Command {
 
 	meta.register(cmd)
 	policy.register(cmd)
+	ranges.register(cmd)
 	cmd.Flags().BoolVar(&noCooldown, "no-cooldown", false, "turn the cooldown off (not with --cooldown or --cooldown-mode)")
 
 	return cmd
+}
+
+type rangeUpdateFlags struct {
+	add           []string
+	remove        []string
+	rename        []string
+	replacement   []string
+	replaceRanges bool
+}
+
+func (flags *rangeUpdateFlags) register(cmd *cobra.Command) {
+	cmd.Flags().StringArrayVar(&flags.add, "add-range", nil, "add NAME=CIDR (repeatable)")
+	cmd.Flags().StringArrayVar(&flags.remove, "remove-range", nil, "remove a named range (repeatable)")
+	cmd.Flags().StringArrayVar(&flags.rename, "rename-range", nil, "rename OLD=NEW (repeatable)")
+	cmd.Flags().StringArrayVar(&flags.replacement, "range", nil, "complete replacement NAME=CIDR (repeatable)")
+	cmd.Flags().BoolVar(&flags.replaceRanges, "replace-ranges", false,
+		"replace the complete range set; requires --range and forbids individual range mutators")
+}
+
+func (flags *rangeUpdateFlags) changed(cmd *cobra.Command) bool {
+	return cmd.Flags().Changed("add-range") || cmd.Flags().Changed("remove-range") ||
+		cmd.Flags().Changed("rename-range") || cmd.Flags().Changed("range") ||
+		cmd.Flags().Changed("replace-ranges")
+}
+
+func (flags *rangeUpdateFlags) resolve(current []ipam.NamedRange) ([]ipam.NamedRange, error) {
+	individual := len(flags.add) != 0 || len(flags.remove) != 0 || len(flags.rename) != 0
+	if flags.replaceRanges && individual {
+		return nil, usagef("--replace-ranges cannot be combined with --add-range, --remove-range or --rename-range")
+	}
+
+	if !flags.replaceRanges {
+		if len(flags.replacement) != 0 {
+			return nil, usagef("--range requires --replace-ranges")
+		}
+	} else if len(flags.replacement) == 0 {
+		return nil, usagef("--replace-ranges requires at least one --range")
+	}
+
+	if flags.replaceRanges {
+		return parseReplacementRanges(flags.replacement)
+	}
+
+	desired := make(map[string]ipam.NamedRange, len(current))
+	for _, entry := range current {
+		desired[entry.Name] = entry
+	}
+
+	removed := make(map[string]struct{}, len(flags.remove))
+	for _, name := range flags.remove {
+		if _, duplicate := removed[name]; duplicate {
+			return nil, usagef("--remove-range %q is repeated", name)
+		}
+
+		if _, found := desired[name]; !found {
+			return nil, usagef("cannot remove unknown range %q", name)
+		}
+
+		removed[name] = struct{}{}
+	}
+
+	added := make([]ipam.NamedRange, 0, len(flags.add))
+
+	addedNames := make(map[string]struct{}, len(flags.add))
+	for _, raw := range flags.add {
+		entry, err := parseNamedRange(raw, "--add-range")
+		if err != nil {
+			return nil, err
+		}
+
+		if _, duplicate := addedNames[entry.Name]; duplicate {
+			return nil, usagef("range name %q is duplicated", entry.Name)
+		}
+
+		if _, exists := desired[entry.Name]; exists {
+			return nil, usagef("range %q already exists; use --replace-ranges to change its CIDR", entry.Name)
+		}
+
+		addedNames[entry.Name] = struct{}{}
+		added = append(added, entry)
+	}
+
+	renamed := make(map[string]ipam.NamedRange, len(flags.rename))
+	for _, raw := range flags.rename {
+		oldName, newName, ok := strings.Cut(raw, "=")
+		if !ok || oldName == "" || newName == "" || strings.Contains(newName, "=") {
+			return nil, usagef("--rename-range requires OLD=NEW")
+		}
+
+		entry, found := desired[oldName]
+		if !found {
+			return nil, usagef("cannot rename unknown range %q", oldName)
+		}
+
+		if _, found := removed[oldName]; found {
+			return nil, usagef("range %q cannot be removed and renamed", oldName)
+		}
+
+		if _, exists := desired[newName]; exists {
+			return nil, usagef("range name %q already exists", newName)
+		}
+
+		if _, added := addedNames[newName]; added {
+			return nil, usagef("range name %q is both added and renamed", newName)
+		}
+
+		if _, duplicate := renamed[oldName]; duplicate {
+			return nil, usagef("range %q is renamed more than once", oldName)
+		}
+
+		for _, renamedEntry := range renamed {
+			if renamedEntry.Name == newName {
+				return nil, usagef("range name %q is duplicated", newName)
+			}
+		}
+
+		rename := entry
+		rename.Name = newName
+		renamed[oldName] = rename
+	}
+
+	for name := range removed {
+		delete(desired, name)
+	}
+
+	for oldName, entry := range renamed {
+		delete(desired, oldName)
+		desired[entry.Name] = entry
+	}
+
+	for _, entry := range added {
+		desired[entry.Name] = entry
+	}
+
+	result := make([]ipam.NamedRange, 0, len(desired))
+	for _, entry := range desired {
+		result = append(result, entry)
+	}
+
+	slices.SortFunc(result, func(left, right ipam.NamedRange) int {
+		return strings.Compare(left.Name, right.Name)
+	})
+
+	return result, nil
+}
+
+func parseReplacementRanges(values []string) ([]ipam.NamedRange, error) {
+	ranges := make([]ipam.NamedRange, 0, len(values))
+	seen := make(map[string]struct{}, len(values))
+
+	for _, value := range values {
+		entry, err := parseNamedRange(value, "--range")
+		if err != nil {
+			return nil, err
+		}
+
+		if _, duplicate := seen[entry.Name]; duplicate {
+			return nil, usagef("range name %q is duplicated", entry.Name)
+		}
+
+		seen[entry.Name] = struct{}{}
+		ranges = append(ranges, entry)
+	}
+
+	return ranges, nil
+}
+
+func parseNamedRange(value, flag string) (ipam.NamedRange, error) {
+	name, rawRequest, ok := strings.Cut(value, "=")
+	if !ok || name == "" || rawRequest == "" || strings.Contains(rawRequest, "=") {
+		return ipam.NamedRange{}, usagef("invalid_range_request: %s requires NAME=CIDR", flag)
+	}
+
+	if prefix, err := netip.ParsePrefix(rawRequest); err == nil {
+		return ipam.NamedRange{Name: name, Request: ipam.RangeRequest{CIDR: prefix}}, nil
+	}
+
+	if length, err := strconv.Atoi(rawRequest); err == nil {
+		return ipam.NamedRange{Name: name, Request: ipam.RangeRequest{PrefixLength: length}}, nil
+	}
+
+	return ipam.NamedRange{}, usagef("invalid_range_request: CIDR is malformed")
 }
 
 // policyFlags holds the pool allocation-policy flags shared by pool create and

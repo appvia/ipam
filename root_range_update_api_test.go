@@ -123,6 +123,29 @@ func TestUpdatePoolRangesInUseAndAtomicity(t *testing.T) {
 	}
 }
 
+func TestUpdatePoolRangesRejectsStaleMutatorSource(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRootRangeUpdateFixture(t, 4)
+	source := slices.Clone(fixture.root.Ranges)
+	first := append(slices.Clone(source), namedRange("first", "203.0.113.0/24"))
+
+	updated, err := fixture.client.UpdatePoolRanges(t.Context(), fixture.root.ID, first)
+	assertNoError(t, err)
+
+	stale := append(slices.Clone(source), namedRange("stale", "198.51.100.0/24"))
+
+	_, err = fixture.client.UpdatePoolRanges(t.Context(), fixture.root.ID, stale, source)
+	if !conflictReason(err, "range_update_conflict") {
+		t.Fatalf("stale update error = %v, want range_update_conflict", err)
+	}
+
+	stored := readRootRangeState(t, fixture.store, fixture.root.ID)
+	if !slices.Equal(stored.Ranges, updated.Ranges) {
+		t.Fatalf("stale update changed ranges: got %v want %v", stored.Ranges, updated.Ranges)
+	}
+}
+
 func TestUpdatePoolRangesEquivalentSetWritesNothingAC15AC49(t *testing.T) {
 	t.Parallel()
 

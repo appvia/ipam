@@ -207,6 +207,7 @@ func TestCLIRefusesUnverifiedBackend(t *testing.T) {
 		{"pool get", []string{"pool", "get", "fictional-pool"}},
 		{"pool create", []string{"pool", "create", "fictional-pool", "--cidr", "10.0.0.0/24"}},
 		{"pool update", []string{"pool", "update", "fictional-pool", "--description", "synthetic"}},
+		{"pool range update", []string{"pool", "update", "fictional-pool", "--add-range", "primary=10.0.0.0/24"}},
 		{"pool delete", []string{"pool", "delete", "fictional-pool"}},
 		{"alloc list", []string{"alloc", "list", "fictional-pool"}},
 		{"alloc get", []string{"alloc", "get", "fictional-pool", "01900000-0000-7000-8000-000000000000"}},
@@ -214,6 +215,7 @@ func TestCLIRefusesUnverifiedBackend(t *testing.T) {
 		{"alloc update", []string{"alloc", "update", "fictional-pool", "01900000-0000-7000-8000-000000000000", "--description", "synthetic"}},
 		{"alloc release", []string{"alloc", "release", "fictional-pool", "01900000-0000-7000-8000-000000000000"}},
 		{"migrate allocations", []string{"migrate", "allocations", "--confirm-no-legacy-writers"}},
+		{"migrate ranges", []string{"migrate", "ranges", "--confirm-all-clients-upgraded"}},
 	}
 
 	for _, selector := range []string{"flag", "environment"} {
@@ -709,8 +711,8 @@ func assertKeys(t *testing.T, object map[string]any, want ...string) {
 }
 
 var (
-	poolKeys       = []string{"id", "family", "cidrs", "description", "labels", "strategy"}
-	childPoolKeys  = []string{"id", "family", "cidrs", "parent", "description", "labels", "strategy"}
+	poolKeys       = []string{"id", "family", "ranges", "cidrs", "description", "labels", "strategy"}
+	childPoolKeys  = []string{"id", "family", "ranges", "cidrs", "parent", "description", "labels", "strategy"}
 	allocationKeys = []string{"id", "pool_id", "cidr", "request", "description", "labels", "created_at"}
 )
 
@@ -873,7 +875,9 @@ func TestTableOutput(t *testing.T) {
 	h.ok("pool", "create", "p", "--cidr", "10.0.0.0/16", "--cidr", "10.1.0.0/16", "--label", "env=dev")
 
 	out := h.ok("pool", "list")
-	if !strings.Contains(out, "ID") || !strings.Contains(out, "10.0.0.0/16,10.1.0.0/16") ||
+	if !strings.Contains(out, "ID") || !strings.Contains(out, "RANGES") ||
+		!strings.Contains(out, "cidr-v4-0a000000-10=10.0.0.0/16") ||
+		!strings.Contains(out, "10.0.0.0/16,10.1.0.0/16") ||
 		!strings.Contains(out, "env=dev") {
 		t.Fatalf("pool list table:\n%s", out)
 	}
@@ -889,6 +893,352 @@ func TestTableOutput(t *testing.T) {
 			t.Fatalf("alloc list table lacks %q:\n%s", column, out)
 		}
 	}
+}
+
+func TestPoolRangeMutatorsAC1AC2AC3AC10AC20AC21AC35AC38(t *testing.T) {
+	h := newMemHarness(t)
+	h.ok("pool", "create", "v4", "--cidr", "10.0.0.0/24", "--cidr", "10.0.1.0/24")
+	h.ok("pool", "create", "v6", "--cidr", "2001:db8::/48")
+	allocation := decodeObject(t, h.ok("alloc", "create", "v4", "--cidr", "10.0.0.0/26", "-o", "json"))
+	h.ok("migrate", "ranges", "--confirm-all-clients-upgraded")
+
+	firstName, err := ipam.DefaultRangeName(netip.MustParsePrefix("10.0.0.0/24"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	secondName, err := ipam.DefaultRangeName(netip.MustParsePrefix("10.0.1.0/24"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	v6Name, err := ipam.DefaultRangeName(netip.MustParsePrefix("2001:db8::/48"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	tests := []struct {
+		name string
+		args []string
+		want map[string]string
+	}{
+		{
+			name: "AC-1 add IPv4 and canonicalize",
+			args: []string{"pool", "update", "v4", "--add-range", "branch=10.0.2.7/24", "-o", "json"},
+			want: map[string]string{firstName: "10.0.0.0/24", secondName: "10.0.1.0/24", "branch": "10.0.2.0/24"},
+		},
+		{
+			name: "AC-2 add IPv6",
+			args: []string{"pool", "update", "v6", "--add-range", "branch=2001:db8:1::/48", "-o", "json"},
+			want: map[string]string{v6Name: "2001:db8::/48", "branch": "2001:db8:1::/48"},
+		},
+		{
+			name: "AC-10 and AC-20 remove unused range",
+			args: []string{"pool", "update", "v4", "--remove-range", "branch", "-o", "json"},
+			want: map[string]string{firstName: "10.0.0.0/24", secondName: "10.0.1.0/24"},
+		},
+		{
+			name: "AC-35 rename used range",
+			args: []string{"pool", "update", "v4", "--rename-range", firstName + "=primary", "-o", "json"},
+			want: map[string]string{"primary": "10.0.0.0/24", secondName: "10.0.1.0/24"},
+		},
+		{
+			name: "AC-21 change unused CIDR",
+			args: []string{"pool", "update", "v4", "--replace-ranges", "--range", "primary=10.0.0.0/24", "--range", secondName + "=10.0.3.0/24", "-o", "json"},
+			want: map[string]string{"primary": "10.0.0.0/24", secondName: "10.0.3.0/24"},
+		},
+		{
+			name: "AC-38 widen used range",
+			args: []string{"pool", "update", "v4", "--replace-ranges", "--range", "primary=10.0.0.0/23", "--range", secondName + "=10.0.3.0/24", "-o", "json"},
+			want: map[string]string{"primary": "10.0.0.0/23", secondName: "10.0.3.0/24"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pool := decodeObject(t, h.ok(tc.args...))
+			assertNamedRangesJSON(t, pool, tc.want)
+		})
+	}
+
+	gotAllocation := decodeObject(t, h.ok("alloc", "get", "v4", allocation["id"].(string), "-o", "json"))
+	if gotAllocation["cidr"] != "10.0.0.0/26" {
+		t.Fatalf("allocation changed after range updates: %v", gotAllocation)
+	}
+}
+
+func TestPoolRangeFlagResolutionIsExplicit(t *testing.T) {
+	h := newMemHarness(t)
+	h.ok("pool", "create", "p", "--cidr", "10.0.0.0/24", "--cidr", "10.0.1.0/24")
+	h.ok("migrate", "ranges", "--confirm-all-clients-upgraded")
+
+	cases := []struct {
+		name string
+		args []string
+	}{
+		{"replacement requires range", []string{"pool", "update", "p", "--replace-ranges"}},
+		{"ranges require replacement", []string{"pool", "update", "p", "--range", "primary=10.0.0.0/24"}},
+		{"replacement rejects mutator", []string{"pool", "update", "p", "--replace-ranges", "--range", "primary=10.0.0.0/24", "--add-range", "extra=10.0.2.0/24"}},
+		{"metadata cannot mix", []string{"pool", "update", "p", "--description", "new", "--add-range", "extra=10.0.2.0/24"}},
+		{"policy cannot mix", []string{"pool", "update", "p", "--strategy", "lowest", "--remove-range", "missing"}},
+		{"unknown removal", []string{"pool", "update", "p", "--remove-range", "missing"}},
+		{"duplicate destination name", []string{"pool", "update", "p", "--add-range", "extra=10.0.2.0/24", "--add-range", "extra=10.0.3.0/24"}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			before := decodeObject(t, h.ok("pool", "get", "p", "-o", "json"))
+
+			res := h.run(tc.args...)
+			if res.code != exitUsage || res.stderr == "" {
+				t.Fatalf("result = %+v, want usage error", res)
+			}
+
+			after := decodeObject(t, h.ok("pool", "get", "p", "-o", "json"))
+			if !reflect.DeepEqual(after["ranges"], before["ranges"]) {
+				t.Fatalf("rejected command changed ranges: before %v after %v", before, after)
+			}
+		})
+	}
+
+	secretLikeRequest := "https://dummy-token@example.test/private"
+
+	res := h.run("pool", "update", "p", "--add-range", "new="+secretLikeRequest)
+	if res.code != exitUsage || strings.Contains(res.stderr, secretLikeRequest) {
+		t.Fatalf("malformed range request leaked input: %+v", res)
+	}
+}
+
+func TestPoolRangeFailureCategoriesMatchLibraryAndCLIAC18AC19AC24AC26AC46AC47(t *testing.T) {
+	h := newMemHarness(t)
+	h.ok("pool", "create", "p", "--cidr", "10.0.0.0/24")
+	h.ok("pool", "create", "q", "--cidr", "10.1.0.0/24")
+	h.ok("alloc", "create", "p", "--cidr", "10.0.0.0/26")
+	h.ok("pool", "create", "child", "--parent", "p", "--prefix-length", "26")
+	h.ok("migrate", "ranges", "--confirm-all-clients-upgraded")
+	h.ok("pool", "update", "p", "--add-range", "unused=10.0.1.0/24")
+
+	primary, err := ipam.DefaultRangeName(netip.MustParsePrefix("10.0.0.0/24"))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	client, err := h.open(t.Context(), h.backend)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Cleanup(func() { _ = client.Close() })
+
+	root, err := client.GetPool(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	childPool, err := client.GetPool(t.Context(), "child")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	child := decodeObject(t, h.ok("pool", "get", "child", "-o", "json"))
+	emptyCandidate := decodeObject(t, h.ok("pool", "get", "q", "-o", "json"))
+	cases := []struct {
+		name    string
+		args    []string
+		poolID  string
+		desired []ipam.NamedRange
+		reason  string
+		code    int
+	}{
+		{
+			"invalid name", []string{"pool", "update", "p", "--add-range", "Bad Name=10.0.2.0/24"}, "p",
+			append(slices.Clone(root.Ranges), ipam.NamedRange{Name: "Bad Name", Request: ipam.RangeRequest{CIDR: netip.MustParsePrefix("10.0.2.0/24")}}),
+			"invalid_range_name", exitUsage,
+		},
+		{
+			"invalid request", []string{"pool", "update", "p", "--add-range", "new=24"}, "p",
+			append(slices.Clone(root.Ranges), ipam.NamedRange{Name: "new", Request: ipam.RangeRequest{PrefixLength: 24}}),
+			"invalid_range_request", exitUsage,
+		},
+		{
+			"address family", []string{"pool", "update", "p", "--add-range", "v6=2001:db8::/48"}, "p",
+			append(slices.Clone(root.Ranges), ipam.NamedRange{Name: "v6", Request: ipam.RangeRequest{CIDR: netip.MustParsePrefix("2001:db8::/48")}}),
+			"address_family_mismatch", exitUsage,
+		},
+		{
+			"overlap", []string{"pool", "update", "p", "--add-range", "inside=10.0.0.0/25"}, "p",
+			append(slices.Clone(root.Ranges), ipam.NamedRange{Name: "inside", Request: ipam.RangeRequest{CIDR: netip.MustParsePrefix("10.0.0.0/25")}}),
+			"overlap", exitUsage,
+		},
+		{
+			"in use", []string{"pool", "update", "p", "--remove-range", primary}, "p",
+			[]ipam.NamedRange{{Name: "unused", Request: ipam.RangeRequest{CIDR: netip.MustParsePrefix("10.0.1.0/24")}}},
+			"range_in_use", exitConflict,
+		},
+		{
+			"child", []string{"pool", "update", "child", "--add-range", "new=10.0.0.128/26"}, "child",
+			append(slices.Clone(childPool.Ranges), ipam.NamedRange{Name: "new", Request: ipam.RangeRequest{CIDR: netip.MustParsePrefix("10.0.0.128/26")}}),
+			"unsupported_child_range_update", exitConflict,
+		},
+		{
+			"final range", []string{"pool", "update", "q", "--remove-range", mustDefaultRangeName(t, "10.1.0.0/24")}, "q",
+			nil, "invalid_range_request", exitUsage,
+		},
+	}
+
+	for trial := 0; trial < 100; trial++ {
+		for _, tc := range cases {
+			_, libraryErr := client.UpdatePoolRanges(t.Context(), tc.poolID, tc.desired)
+			if operationReason(libraryErr) != tc.reason {
+				t.Fatalf("trial %d %s: library error %v, want reason %q", trial, tc.name, libraryErr, tc.reason)
+			}
+
+			res := h.run(tc.args...)
+			if res.code != tc.code {
+				t.Fatalf("trial %d %s: exit %d, want %d; stderr %q", trial, tc.name, res.code, tc.code, res.stderr)
+			}
+
+			if !strings.Contains(res.stderr, tc.reason) {
+				t.Fatalf("trial %d %s: stderr %q lacks %q", trial, tc.name, res.stderr, tc.reason)
+			}
+		}
+	}
+
+	afterChild := decodeObject(t, h.ok("pool", "get", "child", "-o", "json"))
+	if !reflect.DeepEqual(afterChild, child) {
+		t.Fatalf("child changed after rejected updates: before %v after %v", child, afterChild)
+	}
+
+	afterRoot, err := client.GetPool(t.Context(), "p")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !slices.Equal(afterRoot.Ranges, root.Ranges) {
+		t.Fatalf("root changed after rejected updates: before %v after %v", root.Ranges, afterRoot.Ranges)
+	}
+
+	if after := decodeObject(t, h.ok("pool", "get", "q", "-o", "json")); !reflect.DeepEqual(after, emptyCandidate) {
+		t.Fatalf("final-range rejection changed q: before %v after %v", emptyCandidate, after)
+	}
+}
+
+func operationReason(err error) string {
+	var opErr *ipam.OpError
+	if errors.As(err, &opErr) {
+		return opErr.Reason
+	}
+
+	return ""
+}
+
+func TestMigrateRangesCLIReportsAndIsIdempotentAC27AC28AC29AC34(t *testing.T) {
+	h := newMemHarness(t)
+	h.ok("pool", "create", "root", "--cidr", "10.2.0.0/24")
+	h.ok("pool", "create", "child", "--parent", "root", "--prefix-length", "26")
+
+	missing := h.run("migrate", "ranges")
+	if missing.code != exitUsage || !strings.Contains(missing.stderr, "--confirm-all-clients-upgraded") {
+		t.Fatalf("unconfirmed migration = %+v", missing)
+	}
+
+	first := h.run("migrate", "ranges", "--confirm-all-clients-upgraded", "-o", "json")
+	if first.code != exitOK {
+		t.Fatalf("first migration = %+v", first)
+	}
+
+	var report ipam.RangeMigrationReport
+	if err := json.Unmarshal([]byte(first.stdout), &report); err != nil {
+		t.Fatalf("decode report: %v", err)
+	}
+
+	if !slices.Equal(report.Migrated, []string{"child", "root"}) || len(report.Unchanged) != 0 {
+		t.Fatalf("first report = %#v", report)
+	}
+
+	root := decodeObject(t, h.ok("pool", "get", "root", "-o", "json"))
+	child := decodeObject(t, h.ok("pool", "get", "child", "-o", "json"))
+	assertNamedRangesJSON(t, root, map[string]string{mustDefaultRangeName(t, "10.2.0.0/24"): "10.2.0.0/24"})
+	assertNamedRangesJSON(t, child, map[string]string{mustDefaultRangeName(t, "10.2.0.0/26"): "10.2.0.0/26"})
+
+	secondJSON := h.run("migrate", "ranges", "--confirm-all-clients-upgraded", "-o", "json")
+	if secondJSON.code != exitOK {
+		t.Fatalf("repeat migration JSON = %+v", secondJSON)
+	}
+
+	var repeat ipam.RangeMigrationReport
+	if err := json.Unmarshal([]byte(secondJSON.stdout), &repeat); err != nil {
+		t.Fatalf("decode repeat report: %v", err)
+	}
+
+	if len(repeat.Migrated) != 0 || !slices.Equal(repeat.Unchanged, []string{"child", "root"}) ||
+		len(repeat.Conflicted) != 0 || len(repeat.Unresolved) != 0 {
+		t.Fatalf("repeat report = %#v", repeat)
+	}
+
+	secondTable := h.run("migrate", "ranges", "--confirm-all-clients-upgraded")
+	if secondTable.code != exitOK || !strings.Contains(secondTable.stdout, "MIGRATED") ||
+		!strings.Contains(secondTable.stdout, "UNCHANGED") || !strings.Contains(secondTable.stdout, "child,root") {
+		t.Fatalf("repeat migration table = %+v", secondTable)
+	}
+}
+
+func TestRangeMigrationReportRendersEveryOutcome(t *testing.T) {
+	report := ipam.RangeMigrationReport{
+		Migrated: []string{"migrated"}, Unchanged: []string{"unchanged"},
+		Conflicted: []string{"conflicted"}, Unresolved: []string{"unresolved"},
+	}
+
+	for _, output := range []string{"json", "table"} {
+		t.Run(output, func(t *testing.T) {
+			var stdout bytes.Buffer
+
+			command := &cli{stdout: &stdout, output: output}
+			if err := command.printRangeMigrationReport(report); err != nil {
+				t.Fatal(err)
+			}
+
+			for _, value := range []string{"migrated", "unchanged", "conflicted", "unresolved"} {
+				if !strings.Contains(stdout.String(), value) {
+					t.Fatalf("%s report lacks %q: %s", output, value, stdout.String())
+				}
+			}
+		})
+	}
+}
+
+func assertNamedRangesJSON(t *testing.T, pool map[string]any, want map[string]string) {
+	t.Helper()
+
+	value, ok := pool["ranges"].(map[string]any)
+	if !ok {
+		t.Fatalf("ranges = %#v, want object", pool["ranges"])
+	}
+
+	got := make(map[string]string, len(value))
+	for name, cidr := range value {
+		text, ok := cidr.(string)
+		if !ok {
+			t.Fatalf("range %q = %#v, want CIDR string", name, cidr)
+		}
+
+		got[name] = text
+	}
+
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("ranges = %v, want %v", got, want)
+	}
+}
+
+func mustDefaultRangeName(t *testing.T, raw string) string {
+	t.Helper()
+
+	name, err := ipam.DefaultRangeName(netip.MustParsePrefix(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	return name
 }
 
 func TestSuppliedIDIsIdempotent(t *testing.T) {
