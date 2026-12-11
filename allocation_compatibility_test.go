@@ -157,4 +157,11 @@ func TestAllocateAC20AcceptsCanonicalMappedIPv4(t *testing.T) {
 		allocation.Request.Kind != RequestExplicit {
 		t.Fatalf("Allocate() = %#v, want converted native IPv4 request %s", allocation, want)
 	}
+
+	stored, err := client.GetAllocation(t.Context(), "prod", testAllocationID)
+	assertNoError(t, err)
+
+	if stored.CIDR != want || stored.Request.CIDR != want || stored.Request.Kind != RequestExplicit {
+		t.Fatalf("GetAllocation() = %#v, want stored native IPv4 request %s", stored, want)
+	}
 }
