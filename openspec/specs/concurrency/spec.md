@@ -102,7 +102,7 @@ The library SHALL retry conditional work that fails its precondition by re-readi
 - **GIVEN** an allocation, release, metadata update, policy update or pool deletion whose conditional update or delete fails with `storage.ErrPreconditionFailed` without also matching `storage.ErrUnknownOutcome`
 - **WHEN** another attempt is allowed and the context remains live
 - **THEN** the client waits according to its backoff settings, reads the current state and re-evaluates the requested change against that state rather than replaying a write based on the rejected version
-- **AND** if the retry budget is exhausted instead, it reports contention with `OpError.Reason` `contention`
+- **AND** if the retry budget is exhausted instead, it reports exhaustion as defined in `CONCURRENCY-R004.S1`
 
 ### Requirement: CONCURRENCY-R004 Exhaustion errors
 
@@ -124,7 +124,7 @@ The library SHALL report an exhausted attempt budget as an `OpError` whose reaso
 
 - **GIVEN** a pool that remains incomplete because one of its paired documents is absent or their incarnations differ
 - **WHEN** a caller requests the same pool specification with `WithMaxAttempts(3)`
-- **THEN** creation performs two backoff waits, writes nothing, and fails with `OpError.Reason` `pool_incomplete` matching `ErrConflict`
+- **THEN** creation performs two backoff waits, writes nothing, and fails as defined in `ERRORS-R009.S1`
 
 ### Requirement: CONCURRENCY-R005 Retry backoff
 
@@ -171,7 +171,7 @@ The library SHALL return promptly on context cancellation and SHALL NOT deadlock
 - **GIVEN** a client asked to create a self-parented pool or concurrently create two pools that name one another as parents
 - **WHEN** those requests run
 - **THEN** they return without deadlocking the client
-- **AND** the self-parented request fails with `ErrInvalidArgument`
+- **AND** the self-parented request is rejected as defined in `POOLS-R007.S6`
 
 ### Requirement: CONCURRENCY-R007 Client construction and injected dependencies
 

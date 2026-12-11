@@ -37,9 +37,10 @@ The library SHALL reserve, for a prefix-length request, an aligned free CIDR of 
 
 #### Scenario: ALLOCATIONS-R001.S5 No free aligned prefix
 
-- **GIVEN** an unused allocation ID and a prefix length that fits the pool's dimensions but no sufficiently large free aligned CIDR, even before considering cooldown
+- **GIVEN** an unused allocation ID and a prefix length that fits the pool's dimensions but no sufficiently large free aligned CIDR
 - **WHEN** the caller allocates by length
 - **THEN** the call fails with `ErrPoolExhausted` and does not reserve space, including when fragmentation prevents a fit despite sufficient aggregate free addresses
+- **AND** cooldown is not reported as the cause, as defined in `ALLOCATION-POLICY-R005.S5`
 
 ### Requirement: ALLOCATIONS-R002 Allocate an explicit CIDR
 
@@ -55,7 +56,7 @@ The library SHALL reserve an explicit canonical CIDR only when it lies wholly wi
 
 - **GIVEN** a new allocation ID and a valid explicit CIDR not wholly contained within any single same-family pool CIDR, including ranges outside the pool, larger than its blocks, or spanning adjacent blocks
 - **WHEN** the caller allocates
-- **THEN** the call fails with `ErrInvalidCIDR` and does not reserve space
+- **THEN** the call fails with `ErrInvalidCIDR`, carrying the diagnostic defined in `ERRORS-R005.S1`, and does not reserve space
 
 #### Scenario: ALLOCATIONS-R002.S3 Explicit CIDR intersecting a live allocation
 
@@ -77,7 +78,7 @@ The library SHALL reject an allocation request with conflicting selectors or an 
 
 - **GIVEN** a prefix-length request that is negative or exceeds 128 regardless of whether its allocation ID is already in use, or a request with an unused allocation ID whose prefix length exceeds the pool family's address width or is shorter than every individual pool CIDR's prefix length
 - **WHEN** the caller allocates
-- **THEN** the call fails with `ErrInvalidCIDR` and does not reserve space
+- **THEN** the call fails with `ErrInvalidCIDR`, carrying the diagnostic defined in `ERRORS-R005.S2` or `ERRORS-R005.S3`, and does not reserve space
 - **AND** adjacent pool CIDRs are not joined to satisfy an oversized request
 
 #### Scenario: ALLOCATIONS-R003.S3 Reserved pool namespace
@@ -104,7 +105,7 @@ The library SHALL return the existing allocation when a caller repeats the same 
 
 #### Scenario: ALLOCATIONS-R004.S3 Different metadata does not update
 
-- **GIVEN** an existing allocation and a request with the same ID and canonical network request but different description or labels
+- **GIVEN** an existing allocation and a request with the same ID and canonical network request but different valid description or labels
 - **WHEN** the caller repeats `Allocate`
 - **THEN** it returns the existing allocation and does not use the new metadata to update it
 

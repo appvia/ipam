@@ -2,7 +2,7 @@
 
 ## Purpose
 
-The `ipam` command-line interface exposes pool, allocation, policy and version operations to operators and automation without writing a Go program. It selects a storage backend from a flag or environment variable, prints records as a table or JSON, and maps failures to stable exit statuses. The `doctor` command diagnoses a backend's reachability, data protection, namespace compatibility, per-pool write access and fragmentation without changing stored data.
+The `ipam` command-line interface exposes pool, named-range, allocation, policy, migration and version operations to operators and automation without writing a Go program. It selects a storage backend from a flag or environment variable, prints records as a table or JSON, and maps failures to stable exit statuses. It refuses an unverified backend unless the operator consents. The `doctor` command diagnoses a backend's support classification, reachability, data protection, namespace compatibility, root-pool overlap, per-pool write access and fragmentation without changing stored data.
 
 ## Requirements
 
@@ -15,7 +15,7 @@ The CLI SHALL take the backend for every pool and allocation command from a none
 - **GIVEN** a command that accesses pool or allocation data
 - **WHEN** the operator selects a backend
 - **THEN** a nonempty `--backend` value takes precedence over `IPAM_BACKEND`, and otherwise `IPAM_BACKEND` supplies the backend
-- **AND** the selection is subject to the unverified-backend consent gate defined in `BACKENDS-R012.S2`
+- **AND** the selection is subject to the unverified-backend consent gate defined in `CLI-R022.S1`
 
 #### Scenario: CLI-R001.S2 Missing or unsupported backend
 
@@ -70,7 +70,7 @@ The CLI SHALL provide `pool create`, `pool get`, `pool list`, `pool update` and 
 
 - **GIVEN** a backend containing readable pools and pools with unsupported schemas
 - **WHEN** the operator runs `pool list` in JSON or table mode
-- **THEN** the command displays the readable pools and exits with status `0`
+- **THEN** the command displays the pools `ListPools` returns as defined in `POOLS-R009.S5` and exits with status `0`
 - **AND** stderr carries a warning identifying the skipped pool IDs and advising an upgrade
 
 ### Requirement: CLI-R003 Pool and allocation create argument shapes
@@ -100,6 +100,7 @@ The CLI SHALL reject, with status `2`, any `pool create` or `alloc create` invoc
 - **GIVEN** an `alloc create` invocation
 - **WHEN** both or neither of `--prefix-length` and `--cidr` are supplied, or the CIDR cannot be parsed
 - **THEN** the CLI rejects the invocation with status `2`
+- **AND** when neither is supplied, the diagnostic identifies the missing allocation mode and no allocation is created
 
 ### Requirement: CLI-R004 Pool policy flags
 
@@ -141,7 +142,7 @@ The CLI SHALL let operators set a pool's strategy with `--strategy best-fit|lowe
 
 - **GIVEN** the `--cooldown` flag
 - **WHEN** the operator reads its help text
-- **THEN** it states whole-second durations from 1 second through 8760 hours
+- **THEN** it states that durations are whole seconds within the range defined in `ALLOCATION-POLICY-R003.S1`
 
 ### Requirement: CLI-R005 Allocation commands
 
@@ -195,7 +196,8 @@ The CLI SHALL accept `--description` and repeatable `--label key=value` flags on
 
 - **GIVEN** an existing pool or allocation with metadata
 - **WHEN** the operator updates it
-- **THEN** omitted metadata flags preserve their current values, any supplied `--label` flags replace the whole label set rather than merging it, and an explicitly empty `--description` clears the description
+- **THEN** the CLI reads the current values, fills omitted metadata flags from them and passes the result to the library update defined in `POOLS-R010.S2` or `ALLOCATIONS-R007.S2`
+- **AND** supplied `--label` flags form the complete new label set, and an explicitly empty `--description` clears the description
 
 #### Scenario: CLI-R006.S2 Label parsing
 
@@ -255,6 +257,13 @@ The CLI SHALL, with `-o json`, write individual records as JSON objects and coll
 - **AND** table mode prints `deleted pool <id>` or `released allocation <id> from pool <pool>`
 - **AND** the release acknowledgement echoes the supplied arguments and is also emitted when the supplied ID was not in the pool
 
+#### Scenario: CLI-R007.S5 Named ranges in pool JSON
+
+- **GIVEN** a pool displayed with `-o json`
+- **WHEN** the pool object is written
+- **THEN** its `ranges` value is an object mapping each range name to its CIDR
+- **AND** a pool that has not been migrated shows the default names defined in `POOLS-R022.S5`
+
 ### Requirement: CLI-R008 Table output
 
 The CLI SHALL default to table output on stdout, with fixed pool and allocation columns.
@@ -271,6 +280,12 @@ The CLI SHALL default to table output on stdout, with fixed pool and allocation 
 - **WHEN** pools or allocations are displayed
 - **THEN** pool columns are `ID`, `FAMILY`, `RANGES`, `CIDRS`, `PARENT`, `STRATEGY`, `COOLDOWN`, `DESCRIPTION` and `LABELS`, in that order, and allocation columns are `ID`, `CIDR`, `CREATED_AT`, `DESCRIPTION` and `LABELS`
 - **AND** pool family is displayed as `IPv4` or `IPv6`; absent parents, cooldowns, descriptions and label sets display as `-`; labels are displayed in ascending key order, separated by commas
+
+#### Scenario: CLI-R008.S3 Named ranges in pool tables
+
+- **GIVEN** a pool displayed in table output
+- **WHEN** its `RANGES` column is written
+- **THEN** each range appears as `name=CIDR`, with entries separated by commas
 
 ### Requirement: CLI-R009 Command parsing, output selection and help
 
@@ -341,7 +356,7 @@ The CLI SHALL report library validation failures with status `2`, write diagnost
 
 - **GIVEN** an explicit allocation outside its pool or a prefix length shorter than its pool
 - **WHEN** the CLI rejects the request
-- **THEN** it exits with status `2` and reports the requested CIDR or length together with the relevant pool and pool boundary, without the duplicated phrase `pool pool`
+- **THEN** it exits with status `2` and prints the library diagnostic defined in `ERRORS-R005.S1` or `ERRORS-R005.S2`
 
 #### Scenario: CLI-R011.S4 Usage hint
 
@@ -349,6 +364,13 @@ The CLI SHALL report library validation failures with status `2`, write diagnost
 - **WHEN** its exit status is `2`, including library validation failures
 - **THEN** stderr also includes `Run 'ipam --help' for usage.`
 - **AND** failures with other exit statuses do not receive that hint
+
+#### Scenario: CLI-R011.S5 Host bits in an allocation CIDR
+
+- **GIVEN** an otherwise valid `alloc create` command with one `--cidr` whose range contains host bits
+- **WHEN** the operator runs the command
+- **THEN** it exits with status `2` and writes a diagnostic naming the same masked-network correction as the library error defined in `VALIDATION-R008`
+- **AND** the range is neither accepted nor normalized and no successful allocation result is emitted
 
 ### Requirement: CLI-R012 Exit statuses for operation failures
 
@@ -388,7 +410,7 @@ The CLI SHALL exit with `0` on success, `3` for not found, `4` for conflict, `5`
 #### Scenario: CLI-R012.S6 Persistently incomplete pool outside create
 
 - **GIVEN** a persistently incomplete pool
-- **WHEN** an operation other than `pool create` exhausts its retries with the `pool_incomplete` / `ErrNotFound` variant defined in `ERRORS-R009.S2`
+- **WHEN** an operation other than `pool create` exhausts its retries with the `pool_incomplete` / `ErrNotFound` variant defined in `CONCURRENCY-R004.S2`
 - **THEN** the CLI exits with status `3` and a `pool_incomplete` diagnostic
 
 #### Scenario: CLI-R012.S7 Persistently incomplete pool on create
@@ -521,7 +543,7 @@ Doctor SHALL report `hierarchical-namespace` as `FAIL` when enabled, `PASS` when
 
 ### Requirement: CLI-R017 Doctor write probes
 
-Doctor SHALL probe each selected pool's write access with at most one deliberately non-matching conditional write to its authoritative allocation-state document, without changing stored data or creating or deleting objects.
+Doctor SHALL probe each selected pool's write access with at most one deliberately non-matching conditional write to its authoritative allocation-state document, without changing stored data or creating or deleting objects, and SHALL skip every write probe for an unverified backend without consent.
 
 #### Scenario: CLI-R017.S1 Healthy backend passes without changing data
 
@@ -573,7 +595,13 @@ Doctor SHALL probe each selected pool's write access with at most one deliberate
 - **WHEN** doctor runs its write probes
 - **THEN** it issues at most `1` conditional-write probe per selected pool, sent only to the legacy `reservations/<pool>.json` document before the allocation-state migration or to `allocations/<pool>.json` after it, and never to the pool document or any other key
 - **AND** it issues `0` probes for a pool whose authoritative allocation state cannot be read, `0` object-creation operations, `0` object-deletion operations and `0` access-propagation retry opt-ins
-- **AND** for an unverified backend without consent, write probes are skipped as defined in `BACKENDS-R016.S5`
+
+#### Scenario: CLI-R017.S9 Write probes skipped without consent
+
+- **GIVEN** an unverified backend without consent and readable pools, including pools named in write-permission expectations
+- **WHEN** doctor runs in table or JSON output mode
+- **THEN** it performs zero write-probe operations, reports that those checks were skipped because the backend is unverified and no opt-in was supplied, and continues the available read-only checks
+- **AND** the `backend-classification` check stays `FAIL` rather than a skipped probe counting as a successful test
 
 ### Requirement: CLI-R018 Doctor pool selection and ordering
 
@@ -607,7 +635,7 @@ Doctor SHALL report a `fragmentation` check per selected pool with utilization, 
 
 - **GIVEN** a pool has an active cooling range
 - **WHEN** doctor reports fragmentation
-- **THEN** the detail includes the active cooling count separately from geometric allocation metrics, which do not subtract cooling ranges even when strict cooldown prevents allocation
+- **THEN** the detail includes the active cooling count separately from the geometric allocation metrics, which treat cooling ranges as defined in `POOLS-R028.S2`
 - **AND** the cooling clause disappears after expiry
 
 #### Scenario: CLI-R019.S4 No free blocks
@@ -668,7 +696,7 @@ Doctor SHALL render a table by default or JSON with `-o json`, aggregate check s
 - **GIVEN** an operator selects `-o json`
 - **WHEN** doctor renders a report
 - **THEN** stdout is an object with lowercase `result` (`pass`, `warn` or `fail`) and a `checks` array whose items have `check`, uppercase `status` (`PASS`, `WARN` or `FAIL`), `detail`, a `pool` field absent for global checks, and `stats` present only for a successfully computed fragmentation check
-- **AND** check names are `backend-classification`, `backend`, `data-protection`, `hierarchical-namespace`, `write-probe`, `fragmentation`, `root-overlap` and `root-registry`, with the classification check defined in `BACKENDS-R016.S1` and the root-pool checks in `POOLS-R005`
+- **AND** check names are `backend-classification`, `backend`, `data-protection`, `hierarchical-namespace`, `write-probe`, `fragmentation`, `root-overlap` and `root-registry`, with the classification check defined in `CLI-R023` and the root-pool checks in `CLI-R024`
 - **AND** `stats` has `utilization`, `total`, `free`, `allocatable`, `capacity`, `fragmentation_index`, `largest_free`, `free_blocks`, `reference_length`, `strategy` and `cooldown`; counts are decimal strings, utilization is a fractional string, the index is a fixed-decimal string, `reference_length` is an integer, each `free_blocks` item has integer `prefix_length` and `count`, and `largest_free` is the full CIDR
 - **AND** without a reference length, `allocatable`, `capacity` and `fragmentation_index` are empty strings, an unavailable index is an empty string, and `cooldown` is `none` or `<mode> <Go duration>`, for example `strict 1h0m0s`
 
@@ -690,3 +718,166 @@ Doctor SHALL render a table by default or JSON with `-o json`, aggregate check s
 - **GIVEN** a pool-listing, sampled pool-read, inspection, non-not-found allocation-state-read or unexpected probe error occurs
 - **WHEN** doctor reports that check
 - **THEN** the detail identifies the failed operation and includes the underlying error message
+
+### Requirement: CLI-R022 Unverified-backend consent
+
+The CLI SHALL refuse an unverified backend before performing the requested store operation unless the operator consents through `--allow-unverified-backend` or `IPAM_ALLOW_UNVERIFIED_BACKEND=true`, with an explicit flag value taking precedence, and SHALL then emit exactly one support-risk warning line to stderr per invocation without echoing the configuration.
+
+#### Scenario: CLI-R022.S1 Commands refuse without consent
+
+- **GIVEN** an unverified selection supplied through either `--backend` or `IPAM_BACKEND`, no consent flag, and `IPAM_ALLOW_UNVERIFIED_BACKEND` absent or `false`
+- **WHEN** an operator runs an ordinary backend-using command
+- **THEN** it exits unsuccessfully before performing the requested store operation and explains the opt-in and documentation location
+
+#### Scenario: CLI-R022.S2 Flag or environment consent
+
+- **GIVEN** a reachable unverified backend and an otherwise successful command
+- **WHEN** an operator supplies `--allow-unverified-backend` with the environment setting absent or `false`, or sets `IPAM_ALLOW_UNVERIFIED_BACKEND=true` without a consent flag
+- **THEN** the command proceeds normally and emits exactly one support-risk warning line to stderr
+
+#### Scenario: CLI-R022.S3 Explicit false flag overrides environment consent
+
+- **GIVEN** an unverified backend and `IPAM_ALLOW_UNVERIFIED_BACKEND=true`
+- **WHEN** the operator explicitly supplies `--allow-unverified-backend=false`
+- **THEN** ordinary access is refused and no requested store operation is performed
+
+#### Scenario: CLI-R022.S4 Single warning with required content
+
+- **GIVEN** an allowed unverified invocation that opens the backend more than once or requests JSON output
+- **WHEN** the command runs
+- **THEN** it emits only one support-risk warning line to stderr, identifies that conditional creation, replacement and deletion must be enforced, names the opt-in, links to the support documentation and leaves stdout in its requested format
+
+#### Scenario: CLI-R022.S5 Diagnostics disclose no configuration
+
+- **GIVEN** private-looking endpoint, bucket, prefix and credential markers in accepted or rejected configuration
+- **WHEN** refusal, warning or classification-check text is produced
+- **THEN** no marker or configured URL is echoed
+- **AND** the support documentation link remains present in unverified-backend refusal and warning text
+
+### Requirement: CLI-R023 Doctor backend-classification check
+
+Doctor SHALL report `backend-classification` as `PASS` for a verified backend, `WARN` for an unverified backend with consent and `FAIL` for an unverified backend without consent, in table and JSON output, and SHALL still run its read-only checks after that failure.
+
+#### Scenario: CLI-R023.S1 Verified backend passes
+
+- **GIVEN** a verified backend
+- **WHEN** doctor runs
+- **THEN** its `backend-classification` check is `PASS` in table and JSON output, while other checks independently determine the report result
+
+#### Scenario: CLI-R023.S2 Allowed unverified backend warns
+
+- **GIVEN** an unverified backend and explicit consent
+- **WHEN** doctor runs
+- **THEN** its `backend-classification` check is `WARN` in both output formats and the backend remains classified as unverified
+
+#### Scenario: CLI-R023.S3 Unverified backend without consent fails
+
+- **GIVEN** an unverified backend without consent whose read-only checks can otherwise complete
+- **WHEN** doctor runs
+- **THEN** its `backend-classification` check is `FAIL` in both output formats
+- **AND** the read-only checks still run and their results are included
+
+### Requirement: CLI-R024 Doctor root-pool checks
+
+Doctor SHALL report same-store, same-family overlap among usable root pools in a `root-overlap` check and any inconsistency between stored overlap-protection state and the usable root pools in a `root-registry` check.
+
+#### Scenario: CLI-R024.S1 Overlapping roots reported
+
+- **GIVEN** a store that contains two overlapping usable root pools in the same address family
+- **WHEN** doctor checks the store
+- **THEN** its `root-overlap` check reports the overlap with enough information to identify both affected pools
+
+#### Scenario: CLI-R024.S2 Inconsistent protection state reported
+
+- **GIVEN** a store in which stored overlap-protection state is inconsistent with the usable root pools
+- **WHEN** doctor checks the store
+- **THEN** its `root-registry` check reports the inconsistency
+
+### Requirement: CLI-R025 Pool range update flags
+
+The CLI SHALL let `pool update <id>` change a pool's named ranges through repeatable `--add-range NAME=CIDR`, `--remove-range NAME` and `--rename-range OLD=NEW` mutators or through an explicit whole-set replacement with `--replace-ranges` and repeatable `--range NAME=CIDR`, resolving them into one complete range set for a single library range update.
+
+#### Scenario: CLI-R025.S1 Add, remove and rename ranges
+
+- **GIVEN** a migrated root pool
+- **WHEN** the operator runs `pool update <id>` with `--add-range NAME=CIDR`, `--remove-range NAME` or `--rename-range OLD=NEW`
+- **THEN** the CLI applies the mutators to the pool's current range set and submits the resulting complete set as one range update
+- **AND** the command displays the updated pool, whose ranges follow `POOLS-R013.S1`, `POOLS-R013.S3`, `POOLS-R016.S2` and `POOLS-R016.S4`
+
+#### Scenario: CLI-R025.S2 Replace the complete range set
+
+- **GIVEN** a migrated root pool
+- **WHEN** the operator runs `pool update <id> --replace-ranges` with one or more `--range NAME=CIDR` flags
+- **THEN** the supplied entries form the complete new range set, so a current name that is not supplied is removed
+- **AND** the command displays the updated pool, whose ranges follow `POOLS-R016.S3` and `POOLS-R016.S5`
+
+### Requirement: CLI-R026 Range flag usage errors
+
+The CLI SHALL reject with status `2` a `pool update` invocation that combines range flags with policy or metadata flags, misuses `--replace-ranges` or `--range`, or supplies range mutators or values that cannot resolve to one complete range set.
+
+#### Scenario: CLI-R026.S1 Range flags with policy or metadata flags
+
+- **GIVEN** a `pool update` invocation
+- **WHEN** it combines any range flag with `--description`, `--label`, `--strategy` or a cooldown flag
+- **THEN** the CLI exits with status `2` and a diagnostic
+- **AND** no range, policy or metadata change is applied
+
+#### Scenario: CLI-R026.S2 Replacement flag misuse
+
+- **GIVEN** a `pool update` invocation
+- **WHEN** `--replace-ranges` has no `--range`, `--range` appears without `--replace-ranges`, or `--replace-ranges` is combined with `--add-range`, `--remove-range` or `--rename-range`
+- **THEN** the CLI exits with status `2` and a diagnostic, and the pool's ranges are unchanged
+
+#### Scenario: CLI-R026.S3 Mutators that do not resolve
+
+- **GIVEN** a `pool update` invocation with range mutators
+- **WHEN** a removal names a range the pool does not have, one range is both removed and renamed, or the resulting set would contain a duplicate name
+- **THEN** the CLI exits with status `2` and a diagnostic, and the pool's ranges are unchanged
+
+#### Scenario: CLI-R026.S4 Malformed range value
+
+- **GIVEN** a `pool update` invocation
+- **WHEN** an `--add-range` or `--range` value is not of the form `NAME=CIDR` with a parsable CIDR
+- **THEN** the CLI exits with status `2` and a diagnostic that does not echo the supplied value
+
+### Requirement: CLI-R027 Range update failure statuses
+
+The CLI SHALL report a range update rejected by the library with the library's reason on stderr, exiting with status `2` for validation failures and status `4` for conflicts.
+
+#### Scenario: CLI-R027.S1 Invalid range set
+
+- **GIVEN** a migrated root pool
+- **WHEN** a range update is rejected for an invalid name, an invalid range request, an address-family mismatch, an overlap within the resulting set or an empty resulting set, as defined in `POOLS-R014`
+- **THEN** the CLI exits with status `2` and stderr contains `invalid_range_name`, `invalid_range_request`, `address_family_mismatch` or `overlap`, matching the reason the library returns for the same set
+- **AND** the pool is unchanged
+
+#### Scenario: CLI-R027.S2 Conflicting range update
+
+- **GIVEN** a migrated pool
+- **WHEN** a range update is rejected because it removes address space in use as defined in `POOLS-R017.S1`, targets a child pool as defined in `POOLS-R020.S2`, or adds a CIDR overlapping another root as defined in `POOLS-R015.S1`
+- **THEN** the CLI exits with status `4` and stderr contains `range_in_use`, `unsupported_child_range_update` or `overlap`, respectively
+- **AND** the pools and allocations are unchanged
+
+### Requirement: CLI-R028 Ranges migration command
+
+The CLI SHALL run the named-range migration defined in `POOLS-R022` only through `migrate ranges --confirm-all-clients-upgraded` and SHALL display its report as JSON or a table.
+
+#### Scenario: CLI-R028.S1 Confirmation required
+
+- **GIVEN** a backend with pools
+- **WHEN** the operator runs `migrate ranges` without `--confirm-all-clients-upgraded`
+- **THEN** the CLI exits with status `2` and a diagnostic naming `--confirm-all-clients-upgraded`
+
+#### Scenario: CLI-R028.S2 Migration report
+
+- **GIVEN** a backend with pools that have not been migrated
+- **WHEN** the operator runs `migrate ranges --confirm-all-clients-upgraded`
+- **THEN** the command exits with status `0` and every pool has named ranges as defined in `POOLS-R022.S1` and `POOLS-R022.S2`
+- **AND** JSON output is an object with the keys `migrated`, `unchanged`, `conflicted` and `unresolved`, each a sorted list of pool IDs
+- **AND** table output has the columns `MIGRATED`, `UNCHANGED`, `CONFLICTED` and `UNRESOLVED`, each listing pool IDs separated by commas
+
+#### Scenario: CLI-R028.S3 Migration rerun
+
+- **GIVEN** a backend whose pools are already migrated
+- **WHEN** the operator runs `migrate ranges --confirm-all-clients-upgraded` again
+- **THEN** the command exits with status `0` and reports every pool as `unchanged` and none as `migrated`, as defined in `POOLS-R022.S3`

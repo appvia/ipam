@@ -180,7 +180,7 @@ The library SHALL persist cooldown as a nullable object with a `mode` and an int
 
 #### Scenario: DOCUMENT-FORMAT-R007.S3 Invalid stored cooldown is rejected
 
-- **GIVEN** a non-null stored cooldown with an empty mode, a mode other than `strict` or `fit-aware`, or seconds outside 1 second through 8760 hours
+- **GIVEN** a non-null stored cooldown with an empty mode, a mode other than `strict` or `fit-aware`, or seconds outside the range defined in `ALLOCATION-POLICY-R003.S1`
 - **WHEN** a caller reads it
 - **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument`
 
@@ -317,14 +317,3 @@ The CLI SHALL migrate legacy `reservations/<pool-id>.json` documents to `allocat
 - **WHEN** `ipam migrate allocations` migrates a pool
 - **THEN** it creates the version 3 document with `CreateIfAbsent` and removes the legacy document last with `DeleteIfMatch`, carrying each observed storage version forward unchanged
 - **AND** a stale condition, a differing object or an uncertain result fails closed without relying on a process-local lock, object-storage rename, unversioned put or out-of-band lease
-
-### Requirement: DOCUMENT-FORMAT-R012 Diagnostics use the allocations key
-
-The CLI SHALL read and probe `allocations/<pool-id>.json` for allocation state in a migrated store, using `reservations/` only as migration input.
-
-#### Scenario: DOCUMENT-FORMAT-R012.S1 Doctor and inspection probe allocations
-
-- **GIVEN** a migrated store
-- **WHEN** doctor or backend inspection runs
-- **THEN** it reads and probes `allocations/<pool-id>.json`
-- **AND** `reservations/` is used only as migration input

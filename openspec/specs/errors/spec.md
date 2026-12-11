@@ -56,12 +56,6 @@ The library SHALL render an `OpError`, which carries string fields `Op`, `Pool`,
 - **WHEN** the caller renders it
 - **THEN** those supplied values are included verbatim within the error's formatting, without automatic redaction
 
-#### Scenario: ERRORS-R002.S7 Azure credential error is not doubled
-
-- **GIVEN** an `azblob://` URL opened with no Azure credential
-- **WHEN** the caller renders the returned error
-- **THEN** the message contains exactly one occurrence of `invalid argument`
-
 ### Requirement: ERRORS-R003 OpError unwrapping
 
 The library SHALL expose an `OpError`'s `Err` through `Unwrap` so that a wrapped sentinel stays identifiable with `errors.Is`.
@@ -90,42 +84,36 @@ The library SHALL make `Error` return `<nil>` and `Unwrap` return nil on a nil `
 
 ### Requirement: ERRORS-R005 Allocation request diagnostics
 
-The library SHALL report an allocation request incompatible with a pool as `ErrInvalidCIDR` with a diagnostic naming the relevant requested and pool network facts and omitting the pool description and labels.
+The library SHALL give an allocation request rejected as incompatible with a pool a diagnostic naming the relevant requested and pool network facts and omitting the pool description and labels.
 
 #### Scenario: ERRORS-R005.S1 Explicit CIDR outside the pool
 
 - **GIVEN** an explicit allocation CIDR outside a pool, including an IPv4 CIDR supplied for an IPv6 pool
-- **WHEN** allocation fails
-- **THEN** the error matches `ErrInvalidCIDR` and its diagnostic identifies the requested CIDR, names the pool and lists all of that pool's CIDRs
+- **WHEN** allocation fails as defined in `ALLOCATIONS-R002.S2`
+- **THEN** its diagnostic identifies the requested CIDR, names the pool and lists all of that pool's CIDRs
 
 #### Scenario: ERRORS-R005.S2 Prefix shorter than the pool
 
 - **GIVEN** a requested allocation prefix shorter than a pool can supply
-- **WHEN** allocation fails
-- **THEN** the error matches `ErrInvalidCIDR` and reports the requested prefix length and pool identifier
+- **WHEN** allocation fails as defined in `ALLOCATIONS-R003.S2`
+- **THEN** its diagnostic reports the requested prefix length and pool identifier
 - **AND** for a single-CIDR pool it names the pool's prefix length, and for a multi-CIDR pool it explicitly names the largest block and its prefix length, for both IPv4 and IPv6
 
 #### Scenario: ERRORS-R005.S3 Prefix longer than the address width
 
 - **GIVEN** an IPv4 pool and a requested allocation prefix length of 33
-- **WHEN** allocation fails
-- **THEN** the error matches `ErrInvalidCIDR` and reports that the requested length exceeds the pool's `/32` addresses, naming the pool for either a single-CIDR or multi-CIDR pool
+- **WHEN** allocation fails as defined in `ALLOCATIONS-R003.S2`
+- **THEN** its diagnostic reports that the requested length exceeds the pool's `/32` addresses, naming the pool for either a single-CIDR or multi-CIDR pool
 
 #### Scenario: ERRORS-R005.S4 Pool metadata omitted
 
 - **GIVEN** a pool with a description and labels
 - **WHEN** allocation fails because an explicit CIDR is outside the pool or the requested prefix length is shorter than the pool or longer than its address width
-- **THEN** the error matches `ErrInvalidCIDR` and its text omits the pool description and label keys and values
+- **THEN** its text omits the pool description and label keys and values
 
 ### Requirement: ERRORS-R006 Unsupported pools error
 
-The library SHALL report pools omitted from a `ListPools` result because of an unsupported schema version as an `UnsupportedPoolsError` whose `PoolIDs` list identifies them and whose category is `ErrUnsupportedSchema`.
-
-#### Scenario: ERRORS-R006.S1 Partial listing with omitted pools
-
-- **GIVEN** a caller receiving `UnsupportedPoolsError` from `ListPools`
-- **WHEN** it inspects that error
-- **THEN** `PoolIDs` identifies the pools omitted because a document uses an unsupported schema version, and the accompanying listing is a valid partial result
+The library SHALL expose `UnsupportedPoolsError`, which `ListPools` returns as defined in `POOLS-R009.S5`, with a `PoolIDs` list, a sorted rendering and `ErrUnsupportedSchema` as its category.
 
 #### Scenario: ERRORS-R006.S2 Sorted rendering
 
@@ -185,7 +173,7 @@ The library SHALL report allocation refused because only cooling space fits as `
 
 #### Scenario: ERRORS-R008.S1 Only cooling space fits
 
-- **GIVEN** allocation rejected because only cooling space fits the requested prefix length
+- **GIVEN** allocation rejected because only cooling space fits the requested prefix length, as defined in `ALLOCATION-POLICY-R007.S1`
 - **WHEN** the caller inspects the error
 - **THEN** `OpError.Reason` is `cooldown` and `errors.Is` matches `ErrPoolExhausted`
 
@@ -201,45 +189,15 @@ The library SHALL report allocation refused because only cooling space fits as `
 - **WHEN** the caller inspects the error
 - **THEN** the outer `OpError` has `Op` equal to `create pool`, `Pool` equal to the child pool identifier, an empty `ID` and an empty `Reason`, and wraps the parent allocation error
 
-### Requirement: ERRORS-R009 Retry exhaustion and incarnation reasons
+### Requirement: ERRORS-R009 Incomplete pool on creation
 
-The library SHALL report an operation that exhausts its bounded attempts, or that detects pool replacement during `UpdatePoolPolicy`, with an `OpError.Reason` of `pool_incomplete`, `pool_create_raced` or `contention` and the matching sentinel.
+The library SHALL report pool creation that exhausts its attempts while an incomplete pool remains with `OpError.Reason` `pool_incomplete` matching `ErrConflict`, alongside the exhaustion reasons defined in `CONCURRENCY-R004`, `CONCURRENCY-R012.S3` and `ALLOCATION-POLICY-R011`.
 
 #### Scenario: ERRORS-R009.S1 Pool creation leaves an incomplete pool
 
 - **GIVEN** pool creation has exhausted its attempts while an incomplete pool remains
 - **WHEN** the caller inspects the error
 - **THEN** `OpError.Reason` is `pool_incomplete` and `errors.Is` matches `ErrConflict`
-
-#### Scenario: ERRORS-R009.S2 Repeated incarnation mismatch outside pool creation
-
-- **GIVEN** an operation other than pool creation, including `Allocate`, `Release`, `UpdateAllocationMetadata` and `UpdatePoolPolicy`, uses bounded retries and exhausts its attempts after repeatedly encountering different incarnations in the pool document and allocation-state document
-- **WHEN** the caller inspects the final error
-- **THEN** `OpError.Reason` is `pool_incomplete` and `errors.Is` matches `ErrNotFound`
-
-#### Scenario: ERRORS-R009.S3 Pool creation raced
-
-- **GIVEN** pool creation has exhausted its attempts after a concurrent change interrupted publication
-- **WHEN** the caller inspects the final error
-- **THEN** `OpError.Reason` is `pool_create_raced` and `errors.Is` matches `ErrConflict`
-
-#### Scenario: ERRORS-R009.S4 Conditional-write contention
-
-- **GIVEN** an operation has exhausted its attempts because of conditional-write contention rather than repeated incarnation mismatches, an incomplete pool during pool creation or a raced pool creation
-- **WHEN** the caller inspects the final error
-- **THEN** `OpError.Reason` is `contention`, `errors.Is` matches `ErrConflict`, and the last attempt's underlying error remains in the chain
-
-#### Scenario: ERRORS-R009.S5 UpdatePoolPolicy with mismatched or absent allocation state
-
-- **GIVEN** `UpdatePoolPolicy` uses bounded retries and the pool document keeps the incarnation `UpdatePoolPolicy` first read, while the allocation-state document has a different incarnation or stays absent
-- **WHEN** the call exhausts its attempts and the caller inspects the error
-- **THEN** `OpError.Reason` is `pool_incomplete` and `errors.Is` matches `ErrNotFound`
-
-#### Scenario: ERRORS-R009.S6 Pool replaced during UpdatePoolPolicy
-
-- **GIVEN** a pool is replaced by another incarnation during `UpdatePoolPolicy`
-- **WHEN** the call detects the replacement
-- **THEN** it returns an error without exhausting its retry budget, with `OpError.Reason` equal to `pool_incomplete` and `errors.Is` matching `ErrNotFound`
 
 ### Requirement: ERRORS-R010 Local validation errors
 

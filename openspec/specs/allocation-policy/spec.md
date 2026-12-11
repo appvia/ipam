@@ -26,7 +26,7 @@ The library SHALL give every pool a concrete `PoolPolicy`, defaulting to `best-f
 
 - **GIVEN** a pool stored in the pre-policy v1 document format
 - **WHEN** a caller gets or lists it
-- **THEN** its concrete policy is `lowest` with cooldown disabled
+- **THEN** its concrete policy has the strategy defined in `DOCUMENT-FORMAT-R005.S1` with cooldown disabled
 - **AND** these reads perform no writes
 
 #### Scenario: ALLOCATION-POLICY-R001.S4 Child does not inherit parent policy
@@ -49,7 +49,7 @@ The library SHALL treat a repeated pool creation as matching only when each set 
 
 - **GIVEN** an existing pool whose other creation settings match
 - **WHEN** repeated creation specifies a different strategy or a different enabled cooldown
-- **THEN** the call fails with `OpError.Reason` `pool_exists` and `errors.Is` matching `ErrConflict` rather than changing the stored policy
+- **THEN** the call fails as defined in `ERRORS-R007.S1` rather than changing the stored policy
 - **AND** changing strategy or adding cooldown to the existing no-cooldown pool performs no writes
 
 ### Requirement: ALLOCATION-POLICY-R003 Policy validation
@@ -58,7 +58,7 @@ The library SHALL reject with `ErrInvalidArgument` any policy with an unknown st
 
 #### Scenario: ALLOCATION-POLICY-R003.S1 Invalid policy at creation
 
-- **GIVEN** a create request with an unknown strategy or cooldown mode, an enabled mode without a valid duration, a duration without a mode, fractional seconds, or a duration outside the permitted range
+- **GIVEN** a create request with an unknown strategy or cooldown mode, an enabled mode without a valid duration, a duration without a mode, fractional seconds, or a duration outside 1 second to 8760 hours inclusive
 - **WHEN** the caller creates the pool
 - **THEN** creation fails with `ErrInvalidArgument` before performing any writes
 
@@ -203,7 +203,7 @@ The library SHALL carve child pool ranges from the parent using the parent's str
 
 - **GIVEN** a parent pool with strict cooldown
 - **WHEN** a child using the parent's only fitting range is deleted and another child requests that range by prefix length before expiry
-- **THEN** the parent's policy prevents reuse, failing with an outer `OpError` whose `Op` is `create pool`, `Pool` is the child pool identifier, `ID` is empty and `Reason` is `cooldown`, and `errors.Is` matching `ErrPoolExhausted`
+- **THEN** the parent's policy prevents reuse and creation fails as defined in `ERRORS-R008.S2`
 
 #### Scenario: ALLOCATION-POLICY-R008.S2 Carve-out rollback and cooldown
 

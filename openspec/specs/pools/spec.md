@@ -14,7 +14,7 @@ The library SHALL create a root pool from valid CIDRs of one address family and 
 
 - **GIVEN** an unused valid pool ID and valid root CIDRs from one address family
 - **WHEN** a caller invokes `CreatePool`
-- **THEN** the returned pool has that ID, canonical network CIDRs, and an inferred family of `4` for IPv4 or `6` for IPv6
+- **THEN** the returned pool has that ID, with CIDRs canonicalized and family inferred as defined in `VALIDATION-R004.S1` and `VALIDATION-R004.S2`
 
 #### Scenario: POOLS-R001.S2 Description and labels retained
 
@@ -118,22 +118,6 @@ The library SHALL keep stored overlap-protection state so that concurrent root c
 - **WHEN** that store is updated
 - **THEN** overlap-protection state representing every usable root is created, every existing usable root is preserved, and that state applies to subsequent root-pool overlap decisions
 
-### Requirement: POOLS-R005 Root overlap diagnostics
-
-The CLI SHALL report, through `ipam doctor`, same-store same-family overlap among usable root pools and any inconsistency in stored overlap-protection state.
-
-#### Scenario: POOLS-R005.S1 Pre-existing overlap reported
-
-- **GIVEN** a store that contains two overlapping usable root pools created before overlap prevention was available
-- **WHEN** `ipam doctor` checks the store
-- **THEN** the doctor reports the overlap with enough information to identify both affected pools
-
-#### Scenario: POOLS-R005.S2 Inconsistent protection state reported
-
-- **GIVEN** a store in which stored overlap-protection state is inconsistent with the usable root pools
-- **WHEN** `ipam doctor` checks the store
-- **THEN** the doctor reports the inconsistency
-
 ### Requirement: POOLS-R006 Root overlap documentation
 
 The pool CIDR documentation SHALL state the root overlap rule and the diagnostic role of `ipam doctor`.
@@ -204,13 +188,13 @@ The library SHALL return an existing complete pool when `CreatePool` is repeated
 
 - **GIVEN** a usable pool and an otherwise valid repeated creation specification that changes its root CIDRs, parent pool or requested child prefix length
 - **WHEN** a caller invokes `CreatePool` with that specification
-- **THEN** creation fails with `ErrConflict` and reason `pool_exists` without writing pool documents or reserving another parent range
+- **THEN** creation fails as defined in `ERRORS-R007.S1` without writing pool documents or reserving another parent range
 
 #### Scenario: POOLS-R008.S3 Changed description, labels or explicit CIDR
 
 - **GIVEN** a usable pool and an otherwise valid repeated creation specification that changes its description, labels or requested explicit child CIDR
 - **WHEN** a caller invokes `CreatePool` with that specification
-- **THEN** creation fails with `ErrConflict` and reason `pool_exists` without writing pool documents or reserving another parent range
+- **THEN** creation fails as defined in `ERRORS-R007.S1` without writing pool documents or reserving another parent range
 
 ### Requirement: POOLS-R009 Reading and listing pools
 
@@ -302,7 +286,7 @@ The library SHALL delete a pool through `DeletePool` only when it has no live al
 
 - **GIVEN** a usable pool with a live allocation, including a child's carve-out
 - **WHEN** a caller invokes `DeletePool`
-- **THEN** deletion is refused with `ErrConflict` and reason `pool_not_empty`
+- **THEN** deletion is refused as defined in `ERRORS-R007.S2`
 
 #### Scenario: POOLS-R011.S4 Nothing to delete
 
@@ -324,7 +308,7 @@ The library SHALL leave incomplete pool residue untouched on create, let `Delete
 
 - **GIVEN** an allocation-state document without a pool document, or a pool document that matches the creation specification but lacks a matching-incarnation allocation-state document
 - **WHEN** `CreatePool` encounters that residue
-- **THEN** it leaves the residue unmodified and, once its attempts are exhausted, fails with `ErrConflict` and reason `pool_incomplete`
+- **THEN** it leaves the residue unmodified and, once its attempts are exhausted as defined in `CONCURRENCY-R004.S3`, fails as defined in `ERRORS-R009.S1`
 - **AND** the caller recovers by using `DeletePool` to clear removable residue and retrying creation
 
 #### Scenario: POOLS-R012.S2 Retry an interrupted child deletion

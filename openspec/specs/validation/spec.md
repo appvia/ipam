@@ -38,7 +38,6 @@ The library SHALL generate lowercase UUIDv7 allocation identifiers and SHALL acc
 - **GIVEN** a stored carve-out identifier of the form `pool:<child>:<incarnation>`, where the child is a valid pool identifier and the incarnation is exactly 32 lowercase hexadecimal characters
 - **WHEN** a caller supplies the identifier to `GetAllocation` or `Release`, or reads the stored carve-out through `ListAllocations`
 - **THEN** identity validation accepts the reserved identifier
-- **AND** public `Allocate` and `UpdateAllocationMetadata` reject reserved identifiers with `ErrInvalidArgument`
 
 #### Scenario: VALIDATION-R002.S4 Names and uppercase UUIDs rejected
 
@@ -150,7 +149,7 @@ The library SHALL return a created pool with its own non-nil labels map that sha
 
 ### Requirement: VALIDATION-R006 Metadata write limits
 
-The library SHALL reject caller-written descriptions and labels that exceed the metadata limits with an error matching `ErrInvalidArgument` before changing stored state, while leaving stored metadata readable unchanged.
+The library SHALL reject caller-written descriptions and labels that exceed the metadata limits with an error matching `ErrInvalidArgument` before changing stored state.
 
 #### Scenario: VALIDATION-R006.S1 Description limits
 
@@ -172,27 +171,15 @@ The library SHALL reject caller-written descriptions and labels that exceed the 
 - **WHEN** the operation runs
 - **THEN** it fails before changing stored state
 
-#### Scenario: VALIDATION-R006.S4 Stored metadata stays readable
-
-- **GIVEN** a stored pool or allocation document contains metadata outside the description or label limits
-- **WHEN** a caller reads that record
-- **THEN** it remains readable and the stored description and labels are returned unchanged
-
 ### Requirement: VALIDATION-R007 Stored allocation record consistency
 
-The library SHALL reject allocation records read through `ListAllocations(ctx, poolID)` that name another pool, fall outside the pool, overlap each other or do not match their recorded request.
+The library SHALL reject allocation records read through `ListAllocations(ctx, poolID)` that fall outside the pool, overlap each other or do not match their recorded request.
 
 #### Scenario: VALIDATION-R007.S1 Consistent records accepted
 
 - **GIVEN** a valid pool document and a consistent allocation-state document containing a canonical in-pool allocation whose recorded next-prefix request matches its CIDR
 - **WHEN** a caller reads the records through `ListAllocations(ctx, poolID)`
 - **THEN** record validation succeeds
-
-#### Scenario: VALIDATION-R007.S2 Pool identifier mismatch
-
-- **GIVEN** an otherwise valid allocation-state document that names a pool different from the pool being read
-- **WHEN** a caller reads it through `ListAllocations(ctx, poolID)`
-- **THEN** the call fails with an error matching `ErrInvalidArgument`
 
 #### Scenario: VALIDATION-R007.S3 Allocation outside the pool
 
@@ -244,9 +231,9 @@ The library SHALL reject an explicit allocation range containing host bits with 
 #### Scenario: VALIDATION-R008.S3 IPv4-mapped range with host bits
 
 - **GIVEN** an otherwise valid request whose single explicit IPv4-mapped IPv6 range contains host bits after conversion
-- **WHEN** it is submitted by a direct caller or through the CLI
-- **THEN** the direct caller receives `ErrInvalidCIDR` and the command exits with status `2`
-- **AND** both diagnoses suggest the unmapped canonical IPv4 masked network, with the prefix length reduced by 96, and no allocation is created
+- **WHEN** a caller submits it
+- **THEN** it fails with `ErrInvalidCIDR`
+- **AND** the error suggests the unmapped canonical IPv4 masked network, with the prefix length reduced by 96, and no allocation is created
 
 #### Scenario: VALIDATION-R008.S4 Each request corrected independently
 
@@ -262,7 +249,7 @@ The library SHALL reject an explicit allocation range containing host bits with 
 
 ### Requirement: VALIDATION-R009 Explicit allocation mode required
 
-The library SHALL reject an allocation request that does not select exactly one of a next-available size or an explicit range with an error matching `ErrInvalidArgument`, checking selector shape before CIDR validity.
+The library SHALL reject an allocation request that selects neither a next-available size nor an explicit range with an error matching `ErrInvalidArgument`, SHALL check selector shape before CIDR validity, and SHALL treat an explicitly selected full-width range as a selected mode.
 
 #### Scenario: VALIDATION-R009.S1 Omitted mode rejected
 
@@ -274,38 +261,15 @@ The library SHALL reject an allocation request that does not select exactly one 
 
 - **GIVEN** an explicit range, canonical or containing host bits, and a next-available size selected together
 - **WHEN** the request is submitted through a supported allocation entry point
-- **THEN** selector-shape validation runs before CIDR validation, so a direct call fails with `ErrInvalidArgument` and a CLI call exits with status `2`
+- **THEN** selector-shape validation runs before CIDR validation, so the request is rejected as defined in `ALLOCATIONS-R003.S1` for a direct call and in `CLI-R003.S4` for a CLI call
 - **AND** no allocation or CIDR-correction result is produced
 
-### Requirement: VALIDATION-R010 CLI and library agree on rejected requests
+#### Scenario: VALIDATION-R009.S3 Explicit full-width range is a selected mode
 
-The CLI SHALL reject the allocation requests the library rejects for host bits or a missing allocation mode with exit status `2` and a diagnostic naming the same masked-network correction or the missing allocation mode, emitting no successful allocation result.
-
-#### Scenario: VALIDATION-R010.S1 Host-bit outcome parity
-
-- **GIVEN** an otherwise valid allocation request with exactly one explicit selector whose range contains host bits
-- **WHEN** a supported allocation entry point receives it
-- **THEN** a direct caller receives an error matching `ErrInvalidCIDR` and a CLI invocation exits with status `2`
-- **AND** both diagnoses name the same masked-network correction without accepting or normalizing the range
-
-#### Scenario: VALIDATION-R010.S2 Missing-mode outcome parity
-
-- **GIVEN** an allocation request with no selected mode
-- **WHEN** a supported allocation entry point receives it
-- **THEN** a direct caller receives an error matching `ErrInvalidArgument` and a CLI invocation exits with status `2`
-- **AND** both diagnoses identify the missing allocation mode and neither entry point creates an allocation
-
-#### Scenario: VALIDATION-R010.S3 CLI host-bit diagnostic
-
-- **GIVEN** an otherwise valid CLI allocation command with exactly one explicit CIDR selector whose range contains host bits
-- **WHEN** the operator runs the command
-- **THEN** it exits with status `2`, writes an actionable diagnostic naming the masked network, and emits no successful allocation result
-
-#### Scenario: VALIDATION-R010.S4 CLI missing-mode diagnostic
-
-- **GIVEN** a CLI allocation command with neither allocation mode selected
-- **WHEN** the operator runs the command
-- **THEN** it exits with status `2`, writes a diagnostic that identifies the missing allocation mode, and emits no successful allocation result
+- **GIVEN** an allocation specification that explicitly selects a whole-family range
+- **WHEN** the caller submits it
+- **THEN** the request is not rejected as an omitted allocation mode
+- **AND** it succeeds or fails under the explicit-range rules defined in `ALLOCATIONS-R002`
 
 ### Requirement: VALIDATION-R011 Rejected requests leave state unchanged
 
@@ -316,37 +280,3 @@ The library SHALL leave a pool's allocation and release state unchanged when it 
 - **GIVEN** a rejected host-bit or missing-mode allocation request
 - **WHEN** the caller inspects the pool immediately after the failure
 - **THEN** its allocation count, allocated ranges and release state are identical to their state before the request
-
-### Requirement: VALIDATION-R012 Explicit valid requests evaluated normally
-
-The library SHALL evaluate allocation requests that explicitly select a valid next-available size or a canonical range, including a full-width range, under the placement, policy, containment, availability and idempotency rules.
-
-#### Scenario: VALIDATION-R012.S1 Next-available size
-
-- **GIVEN** an allocation specification that selects a next-available range by a valid nonzero size
-- **WHEN** the caller submits it to a pool with matching space
-- **THEN** the allocation follows the placement and policy rules
-
-#### Scenario: VALIDATION-R012.S2 Explicit canonical range
-
-- **GIVEN** an allocation specification that selects an explicit canonical range
-- **WHEN** the caller submits it to a pool where that range is available
-- **THEN** the allocation follows the explicit-range rules and records the requested canonical range
-
-#### Scenario: VALIDATION-R012.S3 Full-width range representable
-
-- **GIVEN** an available whole-family range
-- **WHEN** a caller deliberately requests that full-width range with an explicit selector
-- **THEN** the request is evaluated by the pool, containment and availability rules
-
-#### Scenario: VALIDATION-R012.S4 Full-width range that does not fit
-
-- **GIVEN** a full-width range that lies outside or conflicts with the pool
-- **WHEN** a caller deliberately selects that range
-- **THEN** the request fails under the containment or availability rules rather than being treated as an omitted mode
-
-#### Scenario: VALIDATION-R012.S5 Canonical replay returns existing allocation
-
-- **GIVEN** an allocation created with a caller-supplied identity and an explicit canonical range
-- **WHEN** the caller repeats the same identity and canonical range in the same pool
-- **THEN** the operation returns the existing allocation and creates no additional allocation

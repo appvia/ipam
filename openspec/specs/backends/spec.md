@@ -376,31 +376,13 @@ The library and CLI SHALL classify each valid backend selection as verified or u
 
 ### Requirement: BACKENDS-R012 Refuse unverified backends by default
 
-The library and CLI SHALL refuse an unverified backend unless the caller gives explicit consent, using a dedicated error category that library callers can distinguish without parsing its message.
+The library SHALL refuse to open an unverified backend unless the caller gives explicit consent, returning a dedicated error category that callers can distinguish without parsing its message.
 
 #### Scenario: BACKENDS-R012.S1 Library opening refuses without consent
 
 - **GIVEN** an unverified selection and no library opt-in
 - **WHEN** a caller tries `OpenStorage` and `Open`
 - **THEN** neither returns a usable store or client and both return the dedicated, programmatically distinguishable unverified-backend error category
-
-#### Scenario: BACKENDS-R012.S2 Commands refuse without consent
-
-- **GIVEN** an unverified selection supplied through either `--backend` or `IPAM_BACKEND` and no opt-in
-- **WHEN** an operator runs an ordinary backend-using command
-- **THEN** it exits unsuccessfully before performing the requested store operation and explains the opt-in and documentation location
-
-#### Scenario: BACKENDS-R012.S3 Absent or false environment consent refuses
-
-- **GIVEN** an unverified backend with both consent settings absent or with only `IPAM_ALLOW_UNVERIFIED_BACKEND=false`
-- **WHEN** an ordinary backend-using command runs
-- **THEN** it refuses access before performing the requested store operation
-
-#### Scenario: BACKENDS-R012.S4 Explicit false flag overrides environment consent
-
-- **GIVEN** an unverified backend and `IPAM_ALLOW_UNVERIFIED_BACKEND=true`
-- **WHEN** the operator explicitly supplies `--allow-unverified-backend=false`
-- **THEN** ordinary access is refused and no requested store operation is performed
 
 ### Requirement: BACKENDS-R013 Accept explicit consent from library callers
 
@@ -418,35 +400,6 @@ The library SHALL let callers opt in to an unverified backend when opening stora
 - **WHEN** a library caller requests their classifications
 - **THEN** it can distinguish both outcomes without first successfully opening the unverified backend or parsing a diagnostic message
 
-### Requirement: BACKENDS-R014 Warn once when the CLI uses an unverified backend
-
-The CLI SHALL accept consent through `--allow-unverified-backend` or `IPAM_ALLOW_UNVERIFIED_BACKEND=true`, with an explicit flag value taking precedence, and SHALL then emit exactly one support-risk warning line to stderr per invocation.
-
-#### Scenario: BACKENDS-R014.S1 Flag consent
-
-- **GIVEN** a reachable unverified backend and an otherwise successful command
-- **WHEN** an operator supplies `--allow-unverified-backend` with the environment setting absent or false
-- **THEN** the command proceeds normally and emits exactly one support-risk warning line to stderr
-
-#### Scenario: BACKENDS-R014.S2 Environment consent
-
-- **GIVEN** a reachable unverified backend, an otherwise successful command and no consent flag
-- **WHEN** `IPAM_ALLOW_UNVERIFIED_BACKEND=true` is set
-- **THEN** the command proceeds normally and emits exactly one support-risk warning line to stderr
-
-#### Scenario: BACKENDS-R014.S3 Single warning with required content
-
-- **GIVEN** an allowed unverified invocation that opens the backend more than once or requests structured output
-- **WHEN** the command runs
-- **THEN** it emits only one support-risk warning line to stderr, identifies that conditional creation, replacement and deletion must be enforced, names the opt-in, links to the support documentation and leaves stdout in its requested format
-
-#### Scenario: BACKENDS-R014.S4 Diagnostics disclose no configuration
-
-- **GIVEN** private-looking endpoint, bucket, prefix and credential markers in accepted or rejected configuration
-- **WHEN** refusal, warning or classification-check text is produced
-- **THEN** no marker or configured URL is echoed
-- **AND** the support documentation link remains present in unverified-backend refusal and warning text
-
 ### Requirement: BACKENDS-R015 Keep validation and network-free opening under consent
 
 The library SHALL apply URL validation before consent and SHALL classify and open backends with zero network requests and zero diagnostic writes.
@@ -462,42 +415,6 @@ The library SHALL apply URL validation before consent and SHALL classify and ope
 - **GIVEN** verified and unverified valid selections with and without consent
 - **WHEN** classification or either library URL-opening entry point runs
 - **THEN** classification and opening issue zero network requests and perform zero diagnostic writes, and any later ordinary or doctor operations are separate from opening
-
-### Requirement: BACKENDS-R016 Report classification in doctor
-
-The CLI doctor command SHALL report a classification check of PASS for verified, WARN for allowed unverified and FAIL for unverified without consent in table and structured output, and SHALL skip write probes for an unverified backend without consent.
-
-#### Scenario: BACKENDS-R016.S1 Verified backend passes
-
-- **GIVEN** a verified backend
-- **WHEN** doctor runs
-- **THEN** its classification check is PASS in table and structured output, while other checks independently determine the overall result
-
-#### Scenario: BACKENDS-R016.S2 Allowed unverified backend warns
-
-- **GIVEN** an unverified backend and explicit consent
-- **WHEN** doctor runs
-- **THEN** its classification check is WARN in both output formats and its classification remains unverified
-- **AND** with no failed checks the report result is warn and the exit status is 0
-
-#### Scenario: BACKENDS-R016.S3 Unverified backend without consent fails
-
-- **GIVEN** an unverified backend without consent
-- **WHEN** doctor runs
-- **THEN** its classification check is FAIL in both output formats, the report result is fail and the exit status is 6
-
-#### Scenario: BACKENDS-R016.S4 Read-only checks still run
-
-- **GIVEN** an unverified backend without consent whose read-only checks can otherwise complete
-- **WHEN** doctor reports classification FAIL
-- **THEN** those checks still run and their results are included
-
-#### Scenario: BACKENDS-R016.S5 Write probes are skipped without consent
-
-- **GIVEN** an unverified backend without consent and readable pools, including pools named in write-permission expectations
-- **WHEN** doctor runs in table or structured output mode
-- **THEN** it performs zero write-probe operations, reports that those checks were skipped because the backend is unverified and no opt-in was supplied, and continues available read-only checks
-- **AND** it retains the classification FAIL, overall fail result and exit status 6 rather than treating a skipped probe as a successful test
 
 ### Requirement: BACKENDS-R017 Document the backend support boundary
 
