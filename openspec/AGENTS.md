@@ -8,6 +8,7 @@ This product keeps its specs in OpenSpec format ([ADR-0012](https://github.com/a
 - A requirement is one `SHALL` sentence with at least one scenario. A scenario is Given, When, Then and nothing else.
 - Each `spec.md` opens with `## Purpose` (at least 50 characters). When a capability has a fixed set of options (strategies, modes, statuses, error reasons, exit codes, URL schemes), Purpose holds a table of them, one row each. Requirements and scenarios stay text.
 - A change's deltas use the full section titles `## ADDED Requirements`, `## MODIFIED Requirements`, `## REMOVED Requirements` and `## RENAMED Requirements`. MODIFIED repeats the whole requirement with its heading unchanged. RENAMED changes title words, never the ID.
+- A change folder also holds `change.yaml` (lane, risk, requirement, and `base_hashes` for every requirement it MODIFIES, REMOVES or RENAMES) and, once sliced, `tasks.md` in the ADR-0004 format, whose acceptance items cite scenario IDs.
 - State what is true now. Cite IDs instead of copying spec text, and leave history to git.
 - `openspec validate --all --strict` and the control plane's ID validator must pass.
 - No real data, client identifiers or credentials anywhere under `openspec/`.
