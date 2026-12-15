@@ -10,8 +10,8 @@ body:
     id: spec
     attributes:
       label: Spec
-      description: "Spec path and the AC-n ids this Story delivers."
-      placeholder: "specs/REQ-000042-tenant-self-service/spec.md - AC-3, AC-4"
+      description: "The canonical spec and the scenario IDs this Story delivers."
+      placeholder: "openspec/specs/tenant/spec.md - TENANT-R001.S3, TENANT-R001.S4"
     validations:
       required: true
   - type: textarea
@@ -25,8 +25,8 @@ body:
     id: acceptance-criteria
     attributes:
       label: Acceptance criteria
-      description: "One checklist line per AC, copied from the spec."
-      placeholder: "- [ ] AC-3: Given a tenant admin, when they invite a user, then ..."
+      description: "One checklist line per scenario, its ID first, copied from the spec."
+      placeholder: "- [ ] TENANT-R001.S3: WHEN a tenant admin invites a user THEN ..."
     validations:
       required: true
   - type: textarea
@@ -40,7 +40,7 @@ body:
     id: test-expectations
     attributes:
       label: Test expectations
-      description: "How each AC is proven: 'AC-n test: ...' (unit, integration or end-to-end test) for behaviour, 'AC-n check: ...' (CI lint, link or schema check) for a document's structure, 'AC-n review: ...' for what a spec, ADR or runbook says."
+      description: "How each scenario is proven: '<scenario ID> test: ...' (unit, integration or end-to-end test) for behaviour, '<scenario ID> check: ...' (CI lint, link or schema check) for a document's structure, '<scenario ID> review: ...' for what a spec, ADR or runbook says."
     validations:
       required: true
   - type: textarea

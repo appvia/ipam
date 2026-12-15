@@ -1,17 +1,17 @@
 name: Bug
-description: A defect against an accepted spec or a broken constitution rule. The fix starts with a failing regression test for the violated acceptance criterion or rule.
+description: A defect against an accepted spec or a broken constitution rule. The fix starts with a failing regression test for the violated scenario, requirement or rule.
 title: "[Bug] "
 type: Bug
 body:
   - type: markdown
     attributes:
-      value: "A Bug must cite the acceptance criterion it violates, or the constitution rule it breaks. If neither covers the problem, it is a spec gap, so raise a Requirement instead. Do not include real data, client identifiers or credentials."
+      value: "A Bug must cite the OpenSpec scenario or requirement it violates, or the constitution rule it breaks. If neither covers the problem, it is a spec gap, so raise a Requirement instead. Do not include real data, client identifiers or credentials."
   - type: input
     id: spec
     attributes:
       label: Spec
-      description: "Write exactly one of these two forms, as a plain path from the repository root (not a link or URL): specs/<REQ-folder>/spec.md#AC-n for a violated acceptance criterion, or openspec/constitution.md#C-n.m for a broken constitution rule (for example openspec/constitution.md#C-III.4)."
-      placeholder: "specs/REQ-000042-tenant-self-service/spec.md#AC-3"
+      description: "Write one of these two forms. For a violated behaviour, the scenario or requirement IDs from one capability spec, optionally after its path (for example TENANT-R001.S3, or openspec/specs/tenant/spec.md - TENANT-R001.S3). For a broken constitution rule, openspec/constitution.md#C-n.m as a plain path from the repository root (for example openspec/constitution.md#C-III.4)."
+      placeholder: "openspec/specs/tenant/spec.md - TENANT-R001.S3"
     validations:
       required: true
   - type: textarea
@@ -25,7 +25,7 @@ body:
     id: expected
     attributes:
       label: Expected
-      description: "What the acceptance criterion says should happen."
+      description: "What the cited scenario or rule says should happen."
     validations:
       required: true
   - type: textarea

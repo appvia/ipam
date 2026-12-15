@@ -7,8 +7,8 @@ body:
     id: spec
     attributes:
       label: Spec
-      description: "Path to the spec and the acceptance criteria this Feature covers."
-      placeholder: "specs/REQ-000042-tenant-self-service/spec.md - AC-1, AC-2"
+      description: "The canonical spec and the scenario IDs this Feature covers."
+      placeholder: "openspec/specs/tenant/spec.md - TENANT-R001.S1, TENANT-R001.S2"
     validations:
       required: true
   - type: textarea
@@ -22,7 +22,7 @@ body:
     id: acceptance
     attributes:
       label: Acceptance criteria
-      description: "The AC-n criteria from the spec, one per line."
+      description: "The scenarios from the spec, one per line, each with its scenario ID."
     validations:
       required: true
   - type: input
