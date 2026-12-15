@@ -43,7 +43,7 @@ Run these before every commit, and fix what fails before moving on. Use the repo
 ## Test conventions
 
 - Tests sit beside the code in `_test.go` files. Use table-driven tests with `t.Run(tc.name, ...)` for cases that differ only in inputs.
-- Name a test after the behaviour, and cite the acceptance criterion when there is one: `t.Run("AC-3 rejects invites from non-admins", ...)`.
+- Name a test after the behaviour, and cite the acceptance criterion's scenario ID when there is one: `t.Run("TENANT-R002.S1 rejects invites from non-admins", ...)`.
 - Every bug fix starts with a failing regression test.
 - Use `t.TempDir()`, `t.Setenv()` and `httptest.NewServer` for isolation. No fixed sleeps: wait on a channel or condition with a timeout.
 - Use the assertion library the repo already uses (`testing` alone or `testify`). Don't add a second one.
