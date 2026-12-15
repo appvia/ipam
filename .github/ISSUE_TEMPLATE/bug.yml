@@ -10,7 +10,7 @@ body:
     id: spec
     attributes:
       label: Spec
-      description: "Write exactly one of these two forms, as a plain path from the repository root (not a link or URL): specs/<REQ-folder>/spec.md#AC-n for a violated acceptance criterion, or .specify/memory/constitution.md#C-n.m for a broken constitution rule (for example .specify/memory/constitution.md#C-III.4)."
+      description: "Write exactly one of these two forms, as a plain path from the repository root (not a link or URL): specs/<REQ-folder>/spec.md#AC-n for a violated acceptance criterion, or openspec/constitution.md#C-n.m for a broken constitution rule (for example openspec/constitution.md#C-III.4)."
       placeholder: "specs/REQ-000042-tenant-self-service/spec.md#AC-3"
     validations:
       required: true
