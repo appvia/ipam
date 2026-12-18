@@ -40,7 +40,7 @@ body:
     id: test-expectations
     attributes:
       label: Test expectations
-      description: "How each scenario is proven: '<scenario ID> test: ...' (unit, integration or end-to-end test) for behaviour, '<scenario ID> check: ...' (CI lint, link or schema check) for a document's structure, '<scenario ID> review: ...' for what a spec, ADR or runbook says."
+      description: "How each scenario is proven: '<scenario ID> test: ...' (unit, integration or end-to-end test) for behaviour, '<scenario ID> check: ...' (CI lint, link or schema check) for a document's structure, '<scenario ID> inspection: ...' for a static property of code or configuration (a reader or a CI lint or policy check confirms it), '<scenario ID> review: ...' for what a spec, ADR or runbook says (constitution C-II.1)."
     validations:
       required: true
   - type: textarea
