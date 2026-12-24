@@ -14,10 +14,11 @@ An allocation created after the change exposes its requester through allocation 
 
 ## Constraints
 
-- Store the requester with the allocation record and return it through existing allocation APIs.
-- Search allocations by requester only within the pool's existing allocation listing behavior.
+- Store a stable directory ID as the requester on every new allocation and return it through allocation retrieval and pool-scoped listing.
+- Restrict requester visibility and search to platform operators.
+- Apply requester recording to existing and new allocations; retain requester data until release and remove it on request.
+- Search allocations by requester within the pool's existing allocation listing behavior.
 - Use no sign-in or user-management service.
-- Keep identity storage, read access, retention and existing-allocation coverage within the policy answers below.
 - Do not store real personal data in examples or fixtures.
 
 ## Out of scope
@@ -28,9 +29,3 @@ Sign-in and user management.
 
 - **ASM-1:** Record the requester when an allocation is created and surface it on allocation retrieval and listing, using the existing allocation record and metadata conventions.
 - **ASM-2:** Support finding allocations by matching the recorded requester value through pool-scoped allocation listing, rather than introducing a separate directory or identity service.
-
-## Open questions
-
-- **Q-REQ-216-1:** Which requester identifier should allocation records store: a name, work email, directory ID or pseudonym? Recommended: a directory ID or pseudonym.
-- **Q-REQ-216-2:** Who may read and find requester identifiers: existing store readers, platform operators, requester and operators, or a new role? Recommended: preserve existing store read permissions.
-- **Q-REQ-216-3:** Should coverage include existing allocations, and should requester data remain after release or support removal on request? Recommended: new allocations only, retain until release and allow removal on request.
