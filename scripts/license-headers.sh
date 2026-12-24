@@ -31,6 +31,8 @@ prefix_for() {
     .github/ISSUE_TEMPLATE/bug.yml | .github/ISSUE_TEMPLATE/feature.yml | .github/ISSUE_TEMPLATE/requirement.yml | \
       .github/ISSUE_TEMPLATE/spike.yml | .github/ISSUE_TEMPLATE/story.yml | .github/workflows/agentic-relay.yml | .specify/* | \
       openspec/config.yaml) ;;
+    # OpenSpec change folders, live and archived: agentic-delivery's agents and checks own their files.
+    openspec/changes/*) ;;
     *.go) echo '//' ;;
     *.sh | *.tf | *.yml | *.yaml | *.toml | Makefile | .gitignore | .shellcheckrc) echo '#' ;;
   esac
