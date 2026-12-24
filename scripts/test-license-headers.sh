@@ -82,18 +82,21 @@ if [ "$(sed -n 11p edge.yml)" = '# SPDX-License-Identifier: Apache-2.0' ] && [ !
 else bad "boundary scenario"; cat edge.yml "$TMP/e.out" >&2; fi
 
 # (f) agentic-delivery synced files are skipped; other workflow files are still checked.
-mkdir -p .github/workflows .github/ISSUE_TEMPLATE .specify/presets/appvia
+mkdir -p .github/workflows .github/ISSUE_TEMPLATE .specify/presets/appvia openspec/changes/REQ-1-x openspec/changes/archive/REQ-2-y
+printf 'lane: 2\n' | tee openspec/changes/REQ-1-x/change.yaml >openspec/changes/archive/REQ-2-y/change.yaml
+printf 'a: 1\n' >openspec/other.yaml
 printf 'name: agentic-relay\n' >.github/workflows/agentic-relay.yml
 printf 'name: Story\n' >.github/ISSUE_TEMPLATE/story.yml
 printf 'id: appvia\n' >.specify/presets/appvia/preset.yml
 printf 'name: other\n' >.github/workflows/other.yml
-git add .github .specify
+git add .github .specify openspec
 set +e
 "$HEADERS" --check >"$TMP/f.out" 2>&1
 rc=$?
 set -e
 if [ "$rc" -eq 1 ] && grep -qF 'missing license header: .github/workflows/other.yml' "$TMP/f.out" &&
-  ! grep -qE 'agentic-relay|story.yml|preset.yml' "$TMP/f.out"; then
+  grep -qF 'missing license header: openspec/other.yaml' "$TMP/f.out" &&
+  ! grep -qE 'agentic-relay|story.yml|preset.yml|change.yaml' "$TMP/f.out"; then
   ok "synced: agentic-delivery files skipped, other workflow flagged"
 else bad "synced scenario (rc=$rc)"; cat "$TMP/f.out" >&2; fi
 
