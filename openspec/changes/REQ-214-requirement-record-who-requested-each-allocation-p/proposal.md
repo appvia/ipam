@@ -10,25 +10,23 @@ An allocation identifies who requested it and operators can find allocations ass
 
 ## Success measure
 
-Given an allocation, operators can see and use a recorded requester identity to locate that person's allocations.
+Given an allocation, operators can see a recorded requester identity; the brief also records whether existing allocations receive the identity and how released identity data is removed.
 
 ## Constraints
 
-- The identity type, read boundary, retention and removal policy, and existing-allocation coverage remain undecided.
+- The requester identifier is a pseudonym or directory ID.
+- Store readers may read the requester identity.
+- Identity is retained while an allocation is active, removed on release, and not migrated onto existing allocations.
 - The solution does not add sign-in or user management.
 - Personal data in examples and documents must use synthetic placeholders.
 
 ## Out of scope
 
-Sign-in and user management.
+- Sign-in and user management.
+- Implementation and delivery artifacts that build requester identity support.
+- Changes that build or ship this Requirement beyond this stage's draft material.
 
 ## Assumptions
 
-- **ASM-1:** Store requester identity as allocation data separate from labels, retrievable through existing allocation record surfaces.
-- **ASM-2:** A person's allocations are discoverable through existing allocation listing or filtering behavior rather than a separate identity directory.
-
-## Open questions
-
-- **Q-REQ-214-1:** Which identifier should IPAM store in each allocation to represent the person who requested it? Recommendation: A pseudonym or directory ID, so the product avoids storing a name or work email.
-- **Q-REQ-214-2:** Who should be allowed to read a person's allocation identity? Recommendation: All users who can read the store, preserving the existing read boundary.
-- **Q-REQ-214-3:** How should identity data be retained or removed, and should existing allocations receive it? Recommendation: Retain identity while active and remove it on release, with no identity migration for existing allocations.
+- **ASM-1:** Store requester identity as allocation data separate from labels.
+- **ASM-2:** The existing list is ordered by allocation ID and has no person filter; a future change must define the person-discovery mechanism.
