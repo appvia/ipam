@@ -29,3 +29,13 @@
 **By:** matt-FFFFFF
 
 **At:** 2026-12-27T17:03:32Z
+
+## Q-225-4
+
+**Question:** What lawful basis should govern storing and using the caller-supplied directory object ID on new allocations for platform operations and requester lookups?
+
+**Answer:** Legitimate interests, provided a legitimate interests assessment is recorded before release.
+
+**By:** matt-FFFFFF
+
+**At:** 2026-12-27T17:21:36Z
