@@ -3,7 +3,7 @@
 * @appvia/ipam-delivery
 openspec/specs/** @appvia/ipam-tech-leads
 openspec/changes/** @appvia/ipam-product-owners
-openspec/changes/**/design.md @appvia/ipam-tech-leads
 openspec/changes/**/threat-model.md @appvia/ipam-tech-leads
+openspec/changes/**/design.md @appvia/ipam-product-owners @appvia/ipam-tech-leads
 openspec/changes/**/tasks.md @appvia/ipam-product-owners @appvia/ipam-tech-leads
 # END agentic-delivery
