@@ -120,6 +120,30 @@ func TestClientPoolAndAllocationAPI(t *testing.T) {
 	}
 }
 
+func TestPOOLS_R003_S5AdjacentRootPoolsAreUsable(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(memory.New())
+	ctx := t.Context()
+
+	first := mustCreatePool(t, client, "root-a", "192.0.2.0/24")
+	second := mustCreatePool(t, client, "root-b", "192.0.3.0/24")
+
+	readFirst, err := client.GetPool(ctx, first.ID)
+	assertNoError(t, err)
+
+	readSecond, err := client.GetPool(ctx, second.ID)
+	assertNoError(t, err)
+
+	if readFirst.ID != "root-a" || readFirst.CIDRs[0] != netip.MustParsePrefix("192.0.2.0/24") {
+		t.Fatalf("GetPool() first root = %#v", readFirst)
+	}
+
+	if readSecond.ID != "root-b" || readSecond.CIDRs[0] != netip.MustParsePrefix("192.0.3.0/24") {
+		t.Fatalf("GetPool() second root = %#v", readSecond)
+	}
+}
+
 func TestAC12AllocationReadersRejectInvalidClients(t *testing.T) {
 	t.Parallel()
 
