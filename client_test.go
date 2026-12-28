@@ -120,6 +120,26 @@ func TestClientPoolAndAllocationAPI(t *testing.T) {
 	}
 }
 
+// @spec POOLS-R003.S5
+func TestCreateAdjacentRootPoolsAreUsable(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(memory.New())
+	ctx := t.Context()
+
+	first := mustCreatePool(t, client, "first", "10.0.0.0/24")
+	second := mustCreatePool(t, client, "second", "10.0.1.0/24")
+
+	for _, want := range []Pool{first, second} {
+		got, err := client.GetPool(ctx, want.ID)
+		assertNoError(t, err)
+
+		if got.ID != want.ID || !slices.Equal(got.CIDRs, want.CIDRs) {
+			t.Fatalf("GetPool(%q) = %#v, want %#v", want.ID, got, want)
+		}
+	}
+}
+
 func TestAC12AllocationReadersRejectInvalidClients(t *testing.T) {
 	t.Parallel()
 
