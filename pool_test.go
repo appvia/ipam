@@ -10,6 +10,7 @@ import (
 	"github.com/appvia/ipam/storage/memory"
 )
 
+// @spec POOLS-R003.S5
 func TestPOOLS_R003_S5AdjacentRootPoolsBecomeUsable(t *testing.T) {
 	t.Parallel()
 
