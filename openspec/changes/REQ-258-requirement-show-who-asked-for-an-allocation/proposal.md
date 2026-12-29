@@ -6,10 +6,13 @@ Operators of shared IPAM stores currently have to search outside the CLI to iden
 
 ## What changes
 
-- `VALIDATION-R012` Requester reference validation: ADDED
-- `DOCUMENT-FORMAT-R012` Requester reference persistence: ADDED
-- `CLI-R029` Display allocation requester references: ADDED
 - `ALLOCATIONS-R010` Immutable requester reference: ADDED
+- `VALIDATION-R012` Requester reference validation: ADDED
+- `DOCUMENT-FORMAT-R011` Allocations storage migration: MODIFIED
+- `DOCUMENT-FORMAT-R012` Requester reference persistence: ADDED
+- `CLI-R007` JSON output: MODIFIED
+- `CLI-R008` Table output: MODIFIED
+- `CLI-R029` Display allocation requester references: ADDED
 
 ## Out of scope
 
@@ -20,6 +23,6 @@ Operators of shared IPAM stores currently have to search outside the CLI to iden
 ## Assumptions
 
 - ASM-1: The public field and CLI flag are named `RequesterRef` and `--requester-ref`, respectively; the snake-case JSON key is `requester_ref`. This wording states the field's required non-personal reference semantics.
-- ASM-2: A requester reference is at most 256 UTF-8 bytes and contains no Unicode control characters. This bounds a one-line ticket or request identifier while reusing the library's existing validation-error categories.
+- ASM-2: A requester reference is at most 256 UTF-8 bytes and contains no Unicode control characters. This bounds a single-line request or ticket reference.
 - ASM-3: Replaying an allocation ID with the same network request returns the stored allocation without replacing a different requester reference. This preserves the existing idempotent-create model and the reference's immutability.
 - ASM-4: An omitted requester reference is represented as an empty JSON string and a `-` in table output. This keeps the output schema stable while making legacy allocations explicit.

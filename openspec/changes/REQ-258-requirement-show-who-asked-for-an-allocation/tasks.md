@@ -1,6 +1,6 @@
 # Tasks: Show who asked for an allocation
 
-This lane-1 slice separates the immutable allocation field, input validation, persistence and CLI surface by capability into reviewable Stories. The existing `.github/workflows/test.yml` runs tests on `pull_request`, so no CI Enabler is needed.
+The lane-1 slice separates the immutable allocation field, validation, persistence and CLI surface by capability. The existing `.github/workflows/test.yml` runs tests on `pull_request`, so no CI Enabler is needed.
 
 ## Feature: Allocation requester references
 
@@ -20,7 +20,7 @@ acceptance:
   - ALLOCATIONS-R010.S2
   - ALLOCATIONS-R010.S3
 constraints:
-  - Keep the reference optional and immutable while preserving idempotent replay, metadata updates and allocation-state CAS behavior.
+  - The reference is optional and immutable for the allocation's lifetime.
 test_expectations: []
 hints:
   - openspec/changes/REQ-258-requirement-show-who-asked-for-an-allocation/design.md
@@ -39,18 +39,17 @@ size: S
 autonomy: Agent-led
 risk: low
 spec_path: openspec/specs/allocations/spec.md
-what_to_build: Add an optional requester reference to allocation creation and snapshots, preserve it across retrieval and metadata update, and keep idempotent replay from replacing the stored value.
+what_to_build: Add an optional requester reference to ordinary allocation creation and snapshots, preserve it across retrieval and metadata update, and keep idempotent replay from replacing the stored value.
 acceptance:
   - "ALLOCATIONS-R010.S1: Record and retrieve a requester reference"
   - "ALLOCATIONS-R010.S2: Existing allocation without a reference"
   - "ALLOCATIONS-R010.S3: Requester reference is immutable"
 constraints:
-  - Add the field only to ordinary allocation inputs and records; do not add requester attribution to pool records.
-  - Use the existing allocation-state CAS path and return independent snapshots.
+  - Do not add requester attribution to pool records or child-pool creation.
 test_expectations:
   - "ALLOCATIONS-R010.S1 test: allocation creation, get and list return the supplied synthetic requester reference."
   - "ALLOCATIONS-R010.S2 test: records without the field retrieve and list successfully with an empty reference."
-  - "ALLOCATIONS-R010.S3 test: metadata update and same-ID replay cannot replace the stored requester reference."
+  - "ALLOCATIONS-R010.S3 test: metadata update and same-ID replay leave a different proposed reference unable to replace the stored value."
 hints:
   - allocation.go
   - types.go
@@ -95,16 +94,16 @@ size: S
 autonomy: Agent-led
 risk: low
 spec_path: openspec/specs/validation/spec.md
-what_to_build: Validate an optional requester reference before allocation state is read or changed, accepting UTF-8 values up to 256 bytes without control characters and returning the existing invalid-argument category otherwise.
+what_to_build: Validate an optional requester reference on allocation creation, accepting UTF-8 values up to 256 bytes without control characters and returning the existing invalid-argument category otherwise.
 acceptance:
   - "VALIDATION-R012.S1: Valid requester reference"
   - "VALIDATION-R012.S2: Invalid requester reference changes nothing"
 constraints:
-  - Keep the existing deterministic validation-error shape and join requester errors with other independent local allocation-validation failures.
-  - Apply write limits only to caller-supplied requester references, not historical stored data read by earlier versions.
+  - Invalid requester references must not change stored state.
+  - Apply caller-write limits only to supplied requester references, not historical stored data.
 test_expectations:
-  - "VALIDATION-R012.S1 test: omitted and synthetic valid UTF-8 requester references are accepted at the boundary."
-  - "VALIDATION-R012.S2 test: invalid UTF-8, control characters and 257-byte references fail with ErrInvalidArgument before allocation-state access."
+  - "VALIDATION-R012.S1 test: omitted and synthetic valid UTF-8 requester references are accepted."
+  - "VALIDATION-R012.S2 test: invalid UTF-8, control characters and 257-byte references fail with ErrInvalidArgument and leave state unchanged."
 hints:
   - validate.go
   - metadata_test.go
@@ -120,17 +119,23 @@ title: Requester reference persistence
 parent: REQ-000258
 repo: appvia/ipam
 area: ipam
-size: S
+size: M
 autonomy: Agent-led
 risk: low
 spec_path: openspec/specs/document-format/spec.md
-what_to_build: Preserve requester references in version 4 allocation-state documents while retaining version 3 records when the field is absent.
+what_to_build: Preserve requester references across legacy, migrated and named-range allocation-state formats without weakening schema fail-closed behavior.
 acceptance:
+  - DOCUMENT-FORMAT-R011.S1
+  - DOCUMENT-FORMAT-R011.S2
+  - DOCUMENT-FORMAT-R011.S3
+  - DOCUMENT-FORMAT-R011.S4
   - DOCUMENT-FORMAT-R012.S1
   - DOCUMENT-FORMAT-R012.S2
   - DOCUMENT-FORMAT-R012.S3
+  - DOCUMENT-FORMAT-R012.S4
 constraints:
-  - Keep version 3 records without requester_ref byte-compatible on serialization and reject version 4 in older clients by schema version.
+  - The approved schema transition preserves the source document's simple or named-range shape.
+  - Existing unattributed documents remain byte-compatible.
 test_expectations: []
 hints:
   - openspec/changes/REQ-258-requirement-show-who-asked-for-an-allocation/design.md
@@ -145,28 +150,38 @@ title: Persist allocation requester references
 parent: Requester reference persistence
 repo: appvia/ipam
 area: ipam
-size: S
+size: M
 autonomy: Agent-led
 risk: low
 spec_path: openspec/specs/document-format/spec.md
-what_to_build: Round-trip nonempty requester references through version 4 allocation-state documents, upgrade version 3 atomically on the first attributed allocation, and preserve byte-compatible behavior for entries whose field is absent.
+what_to_build: Round-trip requester references in legacy and migrated formats, upgrade each source to its fail-closed requester-aware version on first attribution, and preserve that behavior through explicit allocation-storage migration.
 acceptance:
-  - "DOCUMENT-FORMAT-R012.S1: Requester reference round trip"
-  - "DOCUMENT-FORMAT-R012.S2: Allocations without requester references remain compatible"
-  - "DOCUMENT-FORMAT-R012.S3: First requester reference upgrades the document"
+  - "DOCUMENT-FORMAT-R011.S1: Migration preserves allocation state"
+  - "DOCUMENT-FORMAT-R011.S2: Migrated store remains usable and refuses both keys"
+  - "DOCUMENT-FORMAT-R011.S3: Conditional cutover fails closed"
+  - "DOCUMENT-FORMAT-R011.S4: Attributed reservations migrate without loss"
+  - "DOCUMENT-FORMAT-R012.S1: Unattributed formats remain compatible"
+  - "DOCUMENT-FORMAT-R012.S2: First requester reference upgrades the source format"
+  - "DOCUMENT-FORMAT-R012.S3: Attributed documents remain requester-aware"
+  - "DOCUMENT-FORMAT-R012.S4: Older formats and clients fail closed"
 constraints:
-  - Do not require operator-run migration of existing allocation-state documents; upgrade within the same conditional allocation write.
-  - Keep absent requester references omitted on serialization and never reinterpret unknown unrelated fields.
-  - Reject a requester reference in a version 3 document rather than allowing a version 3 write to contain it.
+  - Unattributed reservations remain versions 1 or 2 and unattributed allocations remain versions 3 or 4.
+  - Attributed reservations use version 3 and attributed allocations use version 5, retaining any named-range fields from their source.
+  - No operator migration is required solely to add a requester reference.
 test_expectations:
-  - "DOCUMENT-FORMAT-R012.S1 test: codec and document fixtures prove nonempty requester_ref values survive decode and encode."
-  - "DOCUMENT-FORMAT-R012.S2 test: existing version 3 fixtures remain byte-identical and decode with an empty requester reference."
-  - "DOCUMENT-FORMAT-R012.S3 test: adding the first requester reference upgrades a version 3 document to version 4 while preserving existing state."
+  - "DOCUMENT-FORMAT-R011.S1 test: migration of an unattributed legacy store preserves state in a version 3 allocations document."
+  - "DOCUMENT-FORMAT-R011.S2 test: a migrated store remains readable and writable and dual-key state is refused."
+  - "DOCUMENT-FORMAT-R011.S3 test: stale conditions, differing objects and uncertain results leave migration failed closed."
+  - "DOCUMENT-FORMAT-R011.S4 test: migration of attributed reservations version 3 produces allocations version 5 with every field intact."
+  - "DOCUMENT-FORMAT-R012.S1 test: supported unattributed formats round-trip byte-identically and read with an empty requester reference."
+  - "DOCUMENT-FORMAT-R012.S2 test: the first reference upgrades each legacy, migrated and named-range source to the specified version and shape."
+  - "DOCUMENT-FORMAT-R012.S3 test: attributed state and requester references survive supported reads, re-encoding and later changes without downgrade."
+  - "DOCUMENT-FORMAT-R012.S4 test: requester_ref in an old schema and a requester-aware schema read by an old decoder fail without mutation."
 hints:
   - document.go
-  - internal/document/types.go
-  - internal/document/codec.go
-  - document_test.go
+  - document_named_ranges.go
+  - internal/document
+  - migration_test.go
 depends_on:
   - Add immutable requester references to allocations
 executor: implementer-high
@@ -180,18 +195,26 @@ title: Allocation requester reference CLI
 parent: REQ-000258
 repo: appvia/ipam
 area: ipam
-size: S
+size: M
 autonomy: Agent-led
 risk: low
 spec_path: openspec/specs/cli/spec.md
-what_to_build: Let operators supply a requester reference at allocation creation and see it in create, get and list output.
+what_to_build: Let operators supply a requester reference at allocation creation and see it in every allocation output.
 acceptance:
+  - CLI-R007.S1
+  - CLI-R007.S2
+  - CLI-R007.S3
+  - CLI-R007.S4
+  - CLI-R007.S5
+  - CLI-R008.S1
+  - CLI-R008.S2
+  - CLI-R008.S3
   - CLI-R029.S1
   - CLI-R029.S2
   - CLI-R029.S3
   - CLI-R029.S4
 constraints:
-  - Preserve existing output fields, command behavior and exit statuses.
+  - Preserve existing command behavior and exit statuses.
 test_expectations: []
 hints:
   - openspec/changes/REQ-258-requirement-show-who-asked-for-an-allocation/design.md
@@ -206,24 +229,40 @@ title: Show requester references in allocation CLI output
 parent: Allocation requester reference CLI
 repo: appvia/ipam
 area: ipam
-size: S
+size: M
 autonomy: Agent-led
 risk: low
 spec_path: openspec/specs/cli/spec.md
-what_to_build: Add the alloc create requester-reference flag and expose the immutable reference in JSON and table output for create, get, list and metadata update while displaying legacy allocations with an empty value.
+what_to_build: Add the allocation-create requester-reference flag and expose the immutable reference in the fixed JSON and table schemas for create, get, list and metadata update while showing an empty marker for legacy allocations.
 acceptance:
+  - "CLI-R007.S1: Record schemas"
+  - "CLI-R007.S2: Empty collections"
+  - "CLI-R007.S3: Allocation request and timestamp"
+  - "CLI-R007.S4: Delete and release acknowledgements"
+  - "CLI-R007.S5: Named ranges in pool JSON"
+  - "CLI-R008.S1: Default table output"
+  - "CLI-R008.S2: Table columns and formatting"
+  - "CLI-R008.S3: Named ranges in pool tables"
   - "CLI-R029.S1: Create and retrieve with a requester reference"
   - "CLI-R029.S2: List shows requester references"
   - "CLI-R029.S3: Requester reference remains unchanged on update"
   - "CLI-R029.S4: Legacy allocation output remains usable"
 constraints:
-  - Keep requester attribution on create only; alloc update does not expose a replacement or removal flag.
-  - Preserve existing allocation JSON fields and exit statuses.
+  - Requester attribution is supplied only by allocation creation; update exposes no replacement or removal flag.
+  - Preserve existing allocation JSON fields, pool output, acknowledgements and exit statuses.
 test_expectations:
-  - "CLI-R029.S1 test: create and get commands prove --requester-ref reaches the library and appears in JSON and table output."
-  - "CLI-R029.S2 test: list output proves every JSON object has requester_ref and table output has a requester-reference column."
+  - "CLI-R007.S1 test: JSON record keys include requester_ref on every allocation operation that displays a record."
+  - "CLI-R007.S2 test: empty pool and allocation lists remain JSON arrays."
+  - "CLI-R007.S3 test: allocation request discriminants and UTC RFC3339Nano timestamps remain correct."
+  - "CLI-R007.S4 test: delete and release JSON and table acknowledgements remain unchanged."
+  - "CLI-R007.S5 test: pool JSON retains the established named-range representation."
+  - "CLI-R008.S1 test: default allocation table output includes the requester-reference column."
+  - "CLI-R008.S2 test: pool and allocation columns, order and missing-value markers match the fixed schemas."
+  - "CLI-R008.S3 test: named ranges retain their established table formatting."
+  - "CLI-R029.S1 test: create and get show --requester-ref in JSON and table output."
+  - "CLI-R029.S2 test: list includes every reference and an empty value for legacy records."
   - "CLI-R029.S3 test: description and label updates retain the stored requester reference."
-  - "CLI-R029.S4 test: allocations lacking the field display an empty reference without command failure."
+  - "CLI-R029.S4 test: legacy allocations without a field display an empty reference without command failure."
 hints:
   - cmd/ipam/commands.go
   - cmd/ipam/output.go

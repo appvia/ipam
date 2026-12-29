@@ -1,17 +1,19 @@
 ## Decisions
 
-- Add `RequesterRef` as an optional first-class field on allocation creation and retrieval; keeping it separate from mutable description and labels prevents later metadata updates from changing or removing the attribution.
+- Add `RequesterRef` as an optional first-class field on allocation creation and retrieval; keeping it separate from mutable description and labels keeps the attribution immutable.
 - Limit requester references to 256 bytes of UTF-8 without Unicode control characters; this supports request and ticket identifiers without unbounded or multi-line input.
-- Introduce allocation-state schema version 4 only when a document gains a nonempty requester reference; version 3 remains readable and byte-compatible when the field is absent, and version 4 makes older clients refuse rather than silently discard attribution.
-- Use the existing CAS allocation-state write path; no new external system or concurrency mechanism is needed.
+- Upgrade a legacy reservations document to schema version 3 on its first nonempty requester reference; this makes the old schema fail closed while retaining its `cooldown` and `released` fields.
+- Upgrade an allocations document to schema version 5 on its first nonempty requester reference; this makes the old schema fail closed while retaining the simple version 3 shape or the named-range version 4 shape, including `ranges` and `range_revision` for the latter.
+- Keep unattributed reservations at versions 1 or 2 and unattributed allocations at versions 3 or 4; their bytes remain unchanged on round trip. Attributed versions 3 and 5 are never downgraded, even after the last attributed allocation is released, so an older client cannot silently discard attribution.
+- Use the existing allocation-state conditional-write path; no new external system or concurrency mechanism is needed.
 
 ## Interfaces and contracts
 
-The public library contracts are `AllocationSpec` and `Allocation` in `allocation.go` and `types.go`. The persistence contract is `internal/document/types.go`, and the CLI JSON and table contracts are in `cmd/ipam/output.go`; the corresponding build Stories update these contracts together with focused tests.
+The public library contracts are `AllocationSpec` and `Allocation` in `allocation.go` and `types.go`. The persistence contract is `internal/document/types.go`. The CLI adds `--requester-ref` and exposes `requester_ref` in `cmd/ipam/output.go`; the corresponding build Stories update these contracts with focused tests.
 
 ## Data model
 
-An allocation gains an optional string `requester_ref`. It is set only during creation, defaults to empty when absent, is copied to returned snapshots, is retained in allocation-state documents when nonempty and is removed with the allocation when released. A document containing the field uses schema version 4; an otherwise unchanged version 3 document remains version 3.
+An ordinary allocation gains an optional string `requester_ref`. It is set only during creation, defaults to empty when absent, is returned in snapshots and is removed with the allocation when released. The field is omitted from storage when empty. A reservations document containing it uses version 3; an allocations document containing it uses version 5 and retains either its simple or named-range fields. Older schema versions reject the field instead of treating it as an ignored unknown.
 
 ## Constitution exceptions
 
@@ -19,5 +21,6 @@ None.
 
 ## Risks / Trade-offs
 
-- [Older clients could silently drop an optional field from a known document] → The field requires schema version 4, which those clients reject rather than rewrite, while the new client retains version 3 for unchanged legacy documents.
+- [Schema versions can overlap across document kinds and historical formats] → Reservations version 3 and allocations version 5 are defined per document kind, and allocations version 5 preserves whether the version 3 or 4 source carried named ranges.
+- [An older client could silently drop an optional field from a known document] → The first attribution upgrades the document to a version the older client rejects, and the newer client never downgrades an attributed document.
 - [Operators might put personal data in a free-form field] → The CLI help and public contract describe the value as a non-personal request or ticket reference, and validation limits its size and line-oriented control characters.
