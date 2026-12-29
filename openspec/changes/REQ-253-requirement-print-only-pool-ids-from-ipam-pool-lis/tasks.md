@@ -26,10 +26,10 @@ acceptance:
   - "CLI-R029.S2: Print nothing for an empty list"
   - "CLI-R029.S3: Reject an explicit output format"
 constraints:
-  - Preserve the existing table and JSON output, pool ordering and unsupported-schema diagnostics.
+  - Preserve the existing pool ordering and unsupported-schema diagnostics.
   - Treat an explicitly supplied output flag as a malformed invocation before backend access.
 test_expectations:
-  - "CLI-R029.S1 test: Prove successful stdout is exactly the ascending readable IDs, one per line, with no table header or record fields."
+  - "CLI-R029.S1 test: Prove successful stdout is exactly the ascending readable IDs, one per line, with no table header or record fields, while an unsupported-schema pool produces the existing stderr diagnostic."
   - "CLI-R029.S2 test: Prove a successful empty list emits no stdout."
   - "CLI-R029.S3 test: Prove explicit output selection exits 2 without accessing a backend."
 hints:
@@ -60,10 +60,9 @@ acceptance:
   - "CLI-R029.S3: Reject an explicit output format"
 constraints:
   - Reuse the existing ListPools result order and unsupported-schema warning behavior.
-  - Preserve table and JSON output whenever --ids-only is not selected.
   - Resolve incompatible flags before selecting or opening a backend.
 test_expectations:
-  - "CLI-R029.S1 test: Prove successful stdout is exactly the ascending readable IDs, one per line, with no table header or record fields."
+  - "CLI-R029.S1 test: Prove successful stdout is exactly the ascending readable IDs, one per line, with no table header or record fields, while an unsupported-schema pool produces the existing stderr diagnostic."
   - "CLI-R029.S2 test: Prove a successful empty list emits no stdout."
   - "CLI-R029.S3 test: Prove explicit output selection exits 2 without accessing a backend."
 hints:
