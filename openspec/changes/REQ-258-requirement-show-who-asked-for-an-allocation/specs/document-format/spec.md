@@ -1,5 +1,95 @@
 ## MODIFIED Requirements
 
+### Requirement: Cooldown state and reservations version selection [DOCUMENT-FORMAT-R006]
+
+The library SHALL write legacy reservations as version 1 exactly when cooldown is disabled, there are no release records and the document has never been requester-aware, as version 2 with `cooldown` and `released` when requester-unaware state needs policy fields, and as requester-aware version 3 when it contains a requester reference or was already requester-aware, independently of the pool document's version.
+
+#### Scenario: Cooldown state selects the reservations version [DOCUMENT-FORMAT-R006.S1]
+
+- **GIVEN** requester-unaware reservations with cooldown enabled or disabled and with or without release records
+- **WHEN** they are serialized
+- **THEN** the document uses version 1 exactly when cooldown is disabled and there are no release records, and otherwise uses version 2 with `cooldown` and `released`
+- **AND** a version 2 document with disabled cooldown writes `"cooldown": null`
+- **AND** this choice is independent of the pool document's version
+
+#### Scenario: Version 2 fields are read [DOCUMENT-FORMAT-R006.S2]
+
+- **GIVEN** valid version 2 pool and reservations documents
+- **WHEN** they are read
+- **THEN** the pool's stored `strategy`, the reservations' cooldown `mode` and integer `seconds`, and the `released` CIDR-to-expiry entries are available without being discarded
+
+#### Scenario: Empty version 2 reservations downgrade on write [DOCUMENT-FORMAT-R006.S3]
+
+- **GIVEN** stored version 2 reservations containing `"allocations": {}`, `"cooldown": null` and `"released": {}`
+- **WHEN** a caller reads them and the reservations document is next written
+- **THEN** reading succeeds with cooldown disabled and no release records
+- **AND** the next write is version 1 without `cooldown` or `released`
+
+#### Scenario: Absent cooldown reads as disabled [DOCUMENT-FORMAT-R006.S4]
+
+- **GIVEN** otherwise valid version 2 reservations with a `released` object but no `cooldown` field
+- **WHEN** a caller reads them
+- **THEN** cooldown is disabled, as it is for an explicit JSON `null`
+
+#### Scenario: Version 1 reservations reject policy fields [DOCUMENT-FORMAT-R006.S5]
+
+- **GIVEN** a version 1 reservations document containing `cooldown` or `released`, even with `null` cooldown or `{}` released
+- **WHEN** a caller reads it
+- **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument`
+
+#### Scenario: Version 2 collections must be objects [DOCUMENT-FORMAT-R006.S6]
+
+- **GIVEN** version 2 reservations with `"allocations": null`, or with `released` absent or `null`
+- **WHEN** a caller reads them
+- **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument`
+
+#### Scenario: Attributed reservations select version 3 [DOCUMENT-FORMAT-R006.S7]
+
+- **GIVEN** reservations containing an ordinary allocation with a nonempty requester reference, or reservations already using requester-aware version 3
+- **WHEN** the reservations are written
+- **THEN** the document uses schema version 3 with `cooldown`, `released` and requester references
+- **AND** later writes never downgrade it, including after the last attributed allocation is released
+
+### Requirement: Schema version and envelope validation [DOCUMENT-FORMAT-R008]
+
+The library SHALL read only the schema versions defined for each document kind, never interpret one kind as another, and reject malformed envelopes.
+
+#### Scenario: Unsupported pool schema version [DOCUMENT-FORMAT-R008.S1]
+
+- **GIVEN** a pool document declaring an integer schema version other than 1 or 2, and not the version 3 named-range form of a migrated pool (`POOLS-R022`, `POOLS-R023`)
+- **WHEN** a caller reads that pool document
+- **THEN** reading fails with an error identifiable as `ipam.ErrUnsupportedSchema` rather than treating the document as version 1
+
+#### Scenario: Unsupported reservations schema version [DOCUMENT-FORMAT-R008.S2]
+
+- **GIVEN** a reservations document declaring an integer schema version other than 1, 2 or the requester-aware version 3
+- **WHEN** a caller reads those reservations
+- **THEN** reading fails with an error identifiable as `ipam.ErrUnsupportedSchema`
+
+#### Scenario: Truncated, wrong kind or mismatched pool ID [DOCUMENT-FORMAT-R008.S3]
+
+- **GIVEN** either document with truncated JSON, the wrong `kind`, or a `pool_id` that differs from the requested pool
+- **WHEN** a caller reads it
+- **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument`
+
+#### Scenario: Missing schema version [DOCUMENT-FORMAT-R008.S4]
+
+- **GIVEN** a pool document with no `schema_version`
+- **WHEN** a caller reads it
+- **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument` instead of assigning a default version
+
+#### Scenario: Malformed JSON values [DOCUMENT-FORMAT-R008.S5]
+
+- **GIVEN** a stored document with `"schema_version": null`, a string or fractional `schema_version`, a numeric `labels` value, or an allocation's invalid `created_at` timestamp string
+- **WHEN** a caller reads that document
+- **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument` rather than treating the value as an unsupported integer version
+
+#### Scenario: Missing allocations collection [DOCUMENT-FORMAT-R008.S6]
+
+- **GIVEN** a version 1 reservations document with absent or null `allocations`, or a version 2 or 3 reservations document with absent `allocations`
+- **WHEN** a caller reads it
+- **THEN** reading fails with an error identifiable as `ipam.ErrInvalidArgument`
+
 ### Requirement: Allocations storage migration [DOCUMENT-FORMAT-R011]
 
 The CLI SHALL migrate legacy `reservations/<pool-id>.json` documents to `allocations/<pool-id>.json` documents only through the explicit, idempotent `ipam migrate allocations` command, using storage conditional writes as the only correctness mechanism, preserving requester references and selecting schema version 3 for unattributed legacy state and version 5 for attributed state.

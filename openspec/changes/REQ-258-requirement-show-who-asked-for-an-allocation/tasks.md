@@ -1,6 +1,6 @@
 # Tasks: Show who asked for an allocation
 
-The lane-1 slice separates the immutable allocation field, validation, persistence and CLI surface by capability. The existing `.github/workflows/test.yml` runs tests on `pull_request`, so no CI Enabler is needed.
+The lane-1 slice separates the immutable allocation field, validation, persistence, named-range migration and CLI surface by capability. The existing `.github/workflows/test.yml` runs tests on `pull_request`, so no CI Enabler is needed.
 
 ## Feature: Allocation requester references
 
@@ -125,6 +125,19 @@ risk: low
 spec_path: openspec/specs/document-format/spec.md
 what_to_build: Preserve requester references across legacy, migrated and named-range allocation-state formats without weakening schema fail-closed behavior.
 acceptance:
+  - DOCUMENT-FORMAT-R006.S1
+  - DOCUMENT-FORMAT-R006.S2
+  - DOCUMENT-FORMAT-R006.S3
+  - DOCUMENT-FORMAT-R006.S4
+  - DOCUMENT-FORMAT-R006.S5
+  - DOCUMENT-FORMAT-R006.S6
+  - DOCUMENT-FORMAT-R006.S7
+  - DOCUMENT-FORMAT-R008.S1
+  - DOCUMENT-FORMAT-R008.S2
+  - DOCUMENT-FORMAT-R008.S3
+  - DOCUMENT-FORMAT-R008.S4
+  - DOCUMENT-FORMAT-R008.S5
+  - DOCUMENT-FORMAT-R008.S6
   - DOCUMENT-FORMAT-R011.S1
   - DOCUMENT-FORMAT-R011.S2
   - DOCUMENT-FORMAT-R011.S3
@@ -156,6 +169,19 @@ risk: low
 spec_path: openspec/specs/document-format/spec.md
 what_to_build: Round-trip requester references in legacy and migrated formats, upgrade each source to its fail-closed requester-aware version on first attribution, and preserve that behavior through explicit allocation-storage migration.
 acceptance:
+  - "DOCUMENT-FORMAT-R006.S1: Cooldown state selects the reservations version"
+  - "DOCUMENT-FORMAT-R006.S2: Version 2 fields are read"
+  - "DOCUMENT-FORMAT-R006.S3: Empty version 2 reservations downgrade on write"
+  - "DOCUMENT-FORMAT-R006.S4: Absent cooldown reads as disabled"
+  - "DOCUMENT-FORMAT-R006.S5: Version 1 reservations reject policy fields"
+  - "DOCUMENT-FORMAT-R006.S6: Version 2 collections must be objects"
+  - "DOCUMENT-FORMAT-R006.S7: Attributed reservations select version 3"
+  - "DOCUMENT-FORMAT-R008.S1: Unsupported pool schema version"
+  - "DOCUMENT-FORMAT-R008.S2: Unsupported reservations schema version"
+  - "DOCUMENT-FORMAT-R008.S3: Truncated, wrong kind or mismatched pool ID"
+  - "DOCUMENT-FORMAT-R008.S4: Missing schema version"
+  - "DOCUMENT-FORMAT-R008.S5: Malformed JSON values"
+  - "DOCUMENT-FORMAT-R008.S6: Missing allocations collection"
   - "DOCUMENT-FORMAT-R011.S1: Migration preserves allocation state"
   - "DOCUMENT-FORMAT-R011.S2: Migrated store remains usable and refuses both keys"
   - "DOCUMENT-FORMAT-R011.S3: Conditional cutover fails closed"
@@ -165,10 +191,23 @@ acceptance:
   - "DOCUMENT-FORMAT-R012.S3: Attributed documents remain requester-aware"
   - "DOCUMENT-FORMAT-R012.S4: Older formats and clients fail closed"
 constraints:
-  - Unattributed reservations remain versions 1 or 2 and unattributed allocations remain versions 3 or 4.
+  - Reservations and allocations that have never been requester-aware remain in their existing versions 1 or 2 and 3 or 4 respectively.
   - Attributed reservations use version 3 and attributed allocations use version 5, retaining any named-range fields from their source.
   - No operator migration is required solely to add a requester reference.
 test_expectations:
+  - "DOCUMENT-FORMAT-R006.S1 test: unattributed cooldown and release state selects reservations version 1 or 2."
+  - "DOCUMENT-FORMAT-R006.S2 test: version 2 strategy, cooldown and release fields remain readable."
+  - "DOCUMENT-FORMAT-R006.S3 test: empty version 2 reservations downgrade to version 1 on the next write."
+  - "DOCUMENT-FORMAT-R006.S4 test: absent version 2 cooldown reads as disabled."
+  - "DOCUMENT-FORMAT-R006.S5 test: version 1 reservations reject cooldown and release fields."
+  - "DOCUMENT-FORMAT-R006.S6 test: invalid version 2 collections fail as invalid input."
+  - "DOCUMENT-FORMAT-R006.S7 test: attributed reservations use version 3 and never downgrade."
+  - "DOCUMENT-FORMAT-R008.S1 test: unsupported pool versions fail with unsupported schema."
+  - "DOCUMENT-FORMAT-R008.S2 test: reservations versions outside 1, 2 and requester-aware 3 fail with unsupported schema."
+  - "DOCUMENT-FORMAT-R008.S3 test: malformed envelopes fail without mutation."
+  - "DOCUMENT-FORMAT-R008.S4 test: missing schema versions fail as invalid input."
+  - "DOCUMENT-FORMAT-R008.S5 test: malformed JSON values fail as invalid input."
+  - "DOCUMENT-FORMAT-R008.S6 test: missing allocation collections fail as invalid input."
   - "DOCUMENT-FORMAT-R011.S1 test: migration of an unattributed legacy store preserves state in a version 3 allocations document."
   - "DOCUMENT-FORMAT-R011.S2 test: a migrated store remains readable and writable and dual-key state is refused."
   - "DOCUMENT-FORMAT-R011.S3 test: stale conditions, differing objects and uncertain results leave migration failed closed."
@@ -184,6 +223,73 @@ hints:
   - migration_test.go
 depends_on:
   - Add immutable requester references to allocations
+executor: implementer-high
+```
+
+## Feature: Requester-aware named-range migration
+
+```yaml
+kind: feature
+title: Requester-aware named-range migration
+parent: REQ-000258
+repo: appvia/ipam
+area: ipam
+size: M
+autonomy: Agent-led
+risk: low
+spec_path: openspec/specs/pools/spec.md
+what_to_build: Preserve requester references when attributed simple allocation state is migrated to named ranges and later updated.
+acceptance:
+  - POOLS-R022.S1
+  - POOLS-R022.S2
+  - POOLS-R022.S3
+  - POOLS-R022.S4
+  - POOLS-R022.S5
+  - POOLS-R022.S6
+constraints:
+  - Attributed migration targets requester-aware allocations version 5 and remains idempotent.
+test_expectations: []
+hints:
+  - openspec/changes/REQ-258-requirement-show-who-asked-for-an-allocation/design.md
+depends_on: []
+```
+
+### Story: Preserve requester references during named-range migration
+
+```yaml
+kind: story
+title: Preserve requester references during named-range migration
+parent: Requester-aware named-range migration
+repo: appvia/ipam
+area: ipam
+size: M
+autonomy: Agent-led
+risk: low
+spec_path: openspec/specs/pools/spec.md
+what_to_build: Migrate attributed reservations or simple allocations to requester-aware named-range state, preserve every reference through explicit migration reruns and later range updates, and retain existing migration behavior.
+acceptance:
+  - "POOLS-R022.S1: Migrate a root pool"
+  - "POOLS-R022.S2: Migrate a child pool"
+  - "POOLS-R022.S3: Migration rerun"
+  - "POOLS-R022.S4: Deterministic default names"
+  - "POOLS-R022.S5: Unmigrated pools stay usable"
+  - "POOLS-R022.S6: Attributed state survives named-range migration and updates"
+constraints:
+  - Preserve the source's attributed allocation state while changing only the requested storage and range shape.
+  - Do not introduce a migration that silently drops or downgrades requester references.
+test_expectations:
+  - "POOLS-R022.S1 test: root migration retains addresses, identities, policy, metadata and allocations."
+  - "POOLS-R022.S2 test: child migration retains the carve-out identity and child and parent state."
+  - "POOLS-R022.S3 test: repeating named-range migration is a no-op."
+  - "POOLS-R022.S4 test: supported migration surfaces derive the same default names."
+  - "POOLS-R022.S5 test: unmigrated pools remain readable and allocatable without persisting migration during reads."
+  - "POOLS-R022.S6 test: attributed simple state becomes requester-aware named-range state, reruns change nothing and later range updates retain every requester reference."
+hints:
+  - range_migration.go
+  - pool_range_update.go
+  - range_migration_test.go
+depends_on:
+  - Persist allocation requester references
 executor: implementer-high
 ```
 

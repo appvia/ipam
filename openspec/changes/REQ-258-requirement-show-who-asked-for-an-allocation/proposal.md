@@ -8,8 +8,11 @@ Operators of shared IPAM stores currently have to search outside the CLI to iden
 
 - `ALLOCATIONS-R010` Immutable requester reference: ADDED
 - `VALIDATION-R012` Requester reference validation: ADDED
+- `DOCUMENT-FORMAT-R006` Cooldown state and reservations version selection: MODIFIED
+- `DOCUMENT-FORMAT-R008` Schema version and envelope validation: MODIFIED
 - `DOCUMENT-FORMAT-R011` Allocations storage migration: MODIFIED
 - `DOCUMENT-FORMAT-R012` Requester reference persistence: ADDED
+- `POOLS-R022` Named-range migration: MODIFIED
 - `CLI-R007` JSON output: MODIFIED
 - `CLI-R008` Table output: MODIFIED
 - `CLI-R029` Display allocation requester references: ADDED
