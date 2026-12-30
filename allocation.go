@@ -25,6 +25,8 @@ type AllocationSpec struct {
 	CIDR         netip.Prefix
 	Description  string
 	Labels       map[string]string
+	// RequesterRef is an optional non-personal request or ticket reference.
+	RequesterRef string
 }
 
 // Allocate reserves one CIDR. An empty ID is generated once before retrying.
@@ -267,13 +269,14 @@ func (client *Client) allocateAttempt(
 	}
 
 	allocation := Allocation{
-		ID:          spec.ID,
-		PoolID:      poolID,
-		Request:     request,
-		CIDR:        cidr,
-		Description: spec.Description,
-		Labels:      cloneLabels(spec.Labels),
-		CreatedAt:   now,
+		ID:           spec.ID,
+		PoolID:       poolID,
+		Request:      request,
+		CIDR:         cidr,
+		Description:  spec.Description,
+		Labels:       cloneLabels(spec.Labels),
+		RequesterRef: spec.RequesterRef,
+		CreatedAt:    now,
 	}
 	reservations.Allocations[spec.ID] = allocation
 

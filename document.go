@@ -227,11 +227,12 @@ func encodeReservationsDocument(stored reservationsDocument) ([]byte, error) {
 		}
 
 		allocations[key] = document.Allocation{
-			Request:     request,
-			CIDR:        cidr.String(),
-			Description: allocation.Description,
-			Labels:      cloneLabels(allocation.Labels),
-			CreatedAt:   allocation.CreatedAt,
+			Request:      request,
+			CIDR:         cidr.String(),
+			Description:  allocation.Description,
+			Labels:       cloneLabels(allocation.Labels),
+			RequesterRef: allocation.RequesterRef,
+			CreatedAt:    allocation.CreatedAt,
 		}
 	}
 
@@ -379,13 +380,14 @@ func decodeAllocationDocumentState(
 		}
 
 		allocations[id] = Allocation{
-			ID:          id,
-			PoolID:      stored.PoolID,
-			Request:     request,
-			CIDR:        cidr,
-			Description: storedAllocation.Description,
-			Labels:      cloneLabels(storedAllocation.Labels),
-			CreatedAt:   storedAllocation.CreatedAt,
+			ID:           id,
+			PoolID:       stored.PoolID,
+			Request:      request,
+			CIDR:         cidr,
+			Description:  storedAllocation.Description,
+			Labels:       cloneLabels(storedAllocation.Labels),
+			RequesterRef: storedAllocation.RequesterRef,
+			CreatedAt:    storedAllocation.CreatedAt,
 		}
 	}
 
