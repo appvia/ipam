@@ -109,7 +109,9 @@ type Allocation struct {
 	CIDR        netip.Prefix
 	Description string
 	Labels      map[string]string
-	CreatedAt   time.Time
+	// RequesterRef is immutable for the allocation's lifetime.
+	RequesterRef string
+	CreatedAt    time.Time
 }
 
 type poolDocument struct {

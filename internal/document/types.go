@@ -56,11 +56,12 @@ type Request struct {
 
 // Allocation is the v1 stored allocation.
 type Allocation struct {
-	Request     Request           `json:"request"`
-	CIDR        string            `json:"cidr"`
-	Description string            `json:"description"`
-	Labels      map[string]string `json:"labels"`
-	CreatedAt   time.Time         `json:"created_at"`
+	Request      Request           `json:"request"`
+	CIDR         string            `json:"cidr"`
+	Description  string            `json:"description"`
+	Labels       map[string]string `json:"labels"`
+	RequesterRef string            `json:"requester_ref,omitempty"`
+	CreatedAt    time.Time         `json:"created_at"`
 }
 
 // Cooldown is the v2 stored cooldown configuration; mode is not validated here.

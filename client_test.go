@@ -120,6 +120,104 @@ func TestClientPoolAndAllocationAPI(t *testing.T) {
 	}
 }
 
+// @spec ALLOCATIONS-R010.S1
+func TestRequesterReferenceRecordAndRetrieve(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(memory.New())
+	mustCreatePool(t, client, "prod", "10.0.0.0/16")
+
+	created, err := client.Allocate(t.Context(), "prod", AllocationSpec{
+		ID:           testAllocationID,
+		PrefixLength: 24,
+		RequesterRef: "request-258-a",
+	})
+	assertNoError(t, err)
+
+	if created.RequesterRef != "request-258-a" {
+		t.Fatalf("Allocate() requester reference = %q", created.RequesterRef)
+	}
+
+	retrieved, err := client.GetAllocation(t.Context(), "prod", testAllocationID)
+	assertNoError(t, err)
+
+	if retrieved.RequesterRef != "request-258-a" {
+		t.Fatalf("GetAllocation() requester reference = %q", retrieved.RequesterRef)
+	}
+
+	allocations, err := client.ListAllocations(t.Context(), "prod")
+	assertNoError(t, err)
+
+	if len(allocations) != 1 || allocations[0].RequesterRef != "request-258-a" {
+		t.Fatalf("ListAllocations() = %#v", allocations)
+	}
+}
+
+// @spec ALLOCATIONS-R010.S2
+func TestRequesterReferenceExistingAllocationWithoutReference(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(memory.New())
+	mustCreatePool(t, client, "prod", "10.0.0.0/16")
+
+	_, err := client.Allocate(t.Context(), "prod", AllocationSpec{
+		ID:           testAllocationID,
+		PrefixLength: 24,
+	})
+	assertNoError(t, err)
+
+	retrieved, err := client.GetAllocation(t.Context(), "prod", testAllocationID)
+	assertNoError(t, err)
+
+	if retrieved.RequesterRef != "" {
+		t.Fatalf("GetAllocation() requester reference = %q, want empty", retrieved.RequesterRef)
+	}
+
+	allocations, err := client.ListAllocations(t.Context(), "prod")
+	assertNoError(t, err)
+
+	if len(allocations) != 1 || allocations[0].RequesterRef != "" {
+		t.Fatalf("ListAllocations() = %#v", allocations)
+	}
+}
+
+// @spec ALLOCATIONS-R010.S3
+func TestRequesterReferenceIsImmutable(t *testing.T) {
+	t.Parallel()
+
+	client := newTestClient(memory.New())
+	mustCreatePool(t, client, "prod", "10.0.0.0/16")
+
+	_, err := client.Allocate(t.Context(), "prod", AllocationSpec{
+		ID:           testAllocationID,
+		PrefixLength: 24,
+		RequesterRef: "request-258-a",
+	})
+	assertNoError(t, err)
+
+	assertNoError(t, client.UpdateAllocationMetadata(
+		t.Context(), "prod", testAllocationID, "updated", map[string]string{"state": "updated"},
+	))
+
+	replayed, err := client.Allocate(t.Context(), "prod", AllocationSpec{
+		ID:           testAllocationID,
+		PrefixLength: 24,
+		RequesterRef: "request-258-b",
+	})
+	assertNoError(t, err)
+
+	if replayed.RequesterRef != "request-258-a" {
+		t.Fatalf("same-ID replay requester reference = %q", replayed.RequesterRef)
+	}
+
+	retrieved, err := client.GetAllocation(t.Context(), "prod", testAllocationID)
+	assertNoError(t, err)
+
+	if retrieved.RequesterRef != "request-258-a" {
+		t.Fatalf("updated allocation requester reference = %q", retrieved.RequesterRef)
+	}
+}
+
 func TestAC12AllocationReadersRejectInvalidClients(t *testing.T) {
 	t.Parallel()
 
@@ -1170,6 +1268,7 @@ func allocationsEqual(left, right Allocation) bool {
 		left.CIDR == right.CIDR &&
 		left.Description == right.Description &&
 		maps.Equal(left.Labels, right.Labels) &&
+		left.RequesterRef == right.RequesterRef &&
 		left.CreatedAt.Equal(right.CreatedAt)
 }
 
