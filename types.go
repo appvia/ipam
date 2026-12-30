@@ -111,7 +111,8 @@ type Allocation struct {
 	Labels      map[string]string
 	// RequesterRef is immutable for the allocation's lifetime.
 	RequesterRef string
-	CreatedAt    time.Time
+	// CreatedAt is when the allocation was first stored, in UTC. Replaying its ID keeps it.
+	CreatedAt time.Time
 }
 
 type poolDocument struct {
