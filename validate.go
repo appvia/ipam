@@ -18,22 +18,19 @@ const (
 	minCooldown = time.Second
 	maxCooldown = 8760 * time.Hour
 
-	maxDescriptionBytes = 1024
-	maxLabels           = 64
-	maxLabelKeyLen      = 63
-	maxLabelValueLen    = 63
+	maxDescriptionBytes  = 1024
+	maxRequesterRefBytes = 256
+	maxLabels            = 64
+	maxLabelKeyLen       = 63
+	maxLabelValueLen     = 63
 )
 
 var labelKeyPattern = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]*[A-Za-z0-9])?$`)
 
 // validateMetadata checks only metadata supplied by a caller, not stored documents.
 func validateMetadata(description string, labels map[string]string) error {
-	if len(description) > maxDescriptionBytes {
-		return fmt.Errorf("description exceeds 1024 bytes: %w", ErrInvalidArgument)
-	}
-
-	if !utf8.ValidString(description) {
-		return fmt.Errorf("description is not valid UTF-8: %w", ErrInvalidArgument)
+	if err := validateUTF8Text(description, maxDescriptionBytes, "description"); err != nil {
+		return err
 	}
 
 	for _, character := range description {
@@ -61,6 +58,33 @@ func validateMetadata(description string, labels map[string]string) error {
 
 		if utf8.RuneCountInString(labels[key]) > maxLabelValueLen {
 			return fmt.Errorf("label value exceeds 63 characters: %w", ErrInvalidArgument)
+		}
+	}
+
+	return nil
+}
+
+func validateUTF8Text(value string, maxBytes int, field string) error {
+	if len(value) > maxBytes {
+		return fmt.Errorf("%s exceeds %d bytes: %w", field, maxBytes, ErrInvalidArgument)
+	}
+
+	if !utf8.ValidString(value) {
+		return fmt.Errorf("%s is not valid UTF-8: %w", field, ErrInvalidArgument)
+	}
+
+	return nil
+}
+
+// validateRequesterRef checks only references supplied during allocation creation.
+func validateRequesterRef(requesterRef string) error {
+	if err := validateUTF8Text(requesterRef, maxRequesterRefBytes, "requester reference"); err != nil {
+		return err
+	}
+
+	for _, character := range requesterRef {
+		if unicode.IsControl(character) {
+			return fmt.Errorf("requester reference contains a control character: %w", ErrInvalidArgument)
 		}
 	}
 

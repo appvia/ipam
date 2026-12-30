@@ -16,6 +16,90 @@ import (
 	"github.com/appvia/ipam/storage/memory"
 )
 
+// @spec VALIDATION-R012.S1
+func TestValidRequesterReferencesAreAccepted(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		requesterRef string
+	}{
+		{name: "omitted"},
+		{name: "synthetic UTF-8", requesterRef: "request-é-界"},
+		{name: "at byte limit", requesterRef: strings.Repeat("é", 128)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newTestClient(memory.New())
+			ctx := t.Context()
+
+			mustCreatePool(t, client, "requesters", "10.0.0.0/16")
+
+			allocation, err := client.Allocate(ctx, "requesters", AllocationSpec{
+				ID: testAllocationID, PrefixLength: 24, RequesterRef: test.requesterRef,
+			})
+			assertNoError(t, err)
+
+			if allocation.RequesterRef != test.requesterRef {
+				t.Fatalf("Allocate() requester reference = %q, want %q", allocation.RequesterRef, test.requesterRef)
+			}
+		})
+	}
+}
+
+// @spec VALIDATION-R012.S2
+func TestInvalidRequesterReferencesChangeNothing(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name         string
+		requesterRef string
+	}{
+		{name: "invalid UTF-8", requesterRef: "request-\xff"},
+		{name: "NUL", requesterRef: "request-\x00"},
+		{name: "newline", requesterRef: "request-\n"},
+		{name: "DEL", requesterRef: "request-\x7f"},
+		{name: "Unicode control", requesterRef: "request-\u0085"},
+		{name: "over byte limit", requesterRef: strings.Repeat("a", 257)},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+
+			client := newTestClient(memory.New())
+			ctx := t.Context()
+
+			mustCreatePool(t, client, "requesters", "10.0.0.0/16")
+
+			beforePool, err := client.GetPool(ctx, "requesters")
+			assertNoError(t, err)
+			beforeAllocations, err := client.ListAllocations(ctx, "requesters")
+			assertNoError(t, err)
+
+			_, err = client.Allocate(ctx, "requesters", AllocationSpec{
+				ID: testAllocationID, PrefixLength: 24, RequesterRef: test.requesterRef,
+			})
+			if !errors.Is(err, ErrInvalidArgument) {
+				t.Fatalf("Allocate() error = %v, want ErrInvalidArgument", err)
+			}
+
+			afterPool, err := client.GetPool(ctx, "requesters")
+			assertNoError(t, err)
+			afterAllocations, err := client.ListAllocations(ctx, "requesters")
+			assertNoError(t, err)
+
+			if !reflect.DeepEqual(afterPool, beforePool) ||
+				!reflect.DeepEqual(afterAllocations, beforeAllocations) {
+				t.Fatal("rejected requester reference changed stored state")
+			}
+		})
+	}
+}
+
 func TestMetadataLimitsDoNotAffectReads(t *testing.T) {
 	t.Parallel()
 
