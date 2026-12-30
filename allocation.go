@@ -273,7 +273,8 @@ func (client *Client) allocateAttempt(
 		CIDR:        cidr,
 		Description: spec.Description,
 		Labels:      cloneLabels(spec.Labels),
-		CreatedAt:   now,
+		// The one clock reading of this attempt, by which released ranges were pruned too.
+		CreatedAt: now,
 	}
 	reservations.Allocations[spec.ID] = allocation
 
