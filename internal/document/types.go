@@ -61,7 +61,8 @@ type Allocation struct {
 	Description  string            `json:"description"`
 	Labels       map[string]string `json:"labels"`
 	RequesterRef string            `json:"requester_ref,omitempty"`
-	CreatedAt    time.Time         `json:"created_at"`
+	// CreatedAt is in UTC and never changes once stored.
+	CreatedAt time.Time `json:"created_at"`
 }
 
 // Cooldown is the v2 stored cooldown configuration; mode is not validated here.
