@@ -87,6 +87,10 @@ func (client *Client) allocateWithStatus(
 			}
 		}
 
+		if err := validateRequesterRef(spec.RequesterRef); err != nil {
+			return Allocation{}, false, &OpError{Op: "allocate", Pool: poolID, ID: spec.ID, Err: err}
+		}
+
 		var err error
 
 		request, err = canonicalAllocationRequest(spec)
@@ -154,6 +158,12 @@ func validateOrdinaryAllocation(client *Client, poolID string, spec *AllocationS
 	if err := validateMetadata(spec.Description, spec.Labels); err != nil {
 		causes = append(causes, &OpError{
 			Op: "allocate", Pool: poolID, ID: spec.ID, Reason: "invalid_metadata", Err: err,
+		})
+	}
+
+	if err := validateRequesterRef(spec.RequesterRef); err != nil {
+		causes = append(causes, &OpError{
+			Op: "allocate", Pool: poolID, ID: spec.ID, Err: err,
 		})
 	}
 
