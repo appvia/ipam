@@ -11,24 +11,22 @@ Read C-II.1, C-II.2, C-II.6 and C-II.7 in the constitution before choosing a pro
 
 pr-verify fails a diff that adds a test C-II.6 rules out, and judges its AC by the proof it should have had.
 
-## The mapping table
+## Tag the tests
 
-Put this table in the PR description's Final verification section, under Spec fidelity, one row per acceptance criterion in scope:
+Put the scenario ID in the test name (`it("TENANT-R002.S1 rejects invites from non-admins")`) or a tag comment (`// @spec TENANT-R002.S1`), so a search for the ID finds them.
 
-| AC | Proof | Test, check or document | CI check | Status |
-| --- | --- | --- | --- | --- |
-| TENANT-R002.S1 | test | `TENANT-R002.S1 rejects invites from non-admins` (test/tenants/invite.test.ts) | `test` | pending CI |
-| TENANT-R002.S2 | check | `markdownlint-cli2 "docs/**/*.md"` | `lint` | pending CI |
-| TENANT-R003.S1 | review | `docs/runbook.md` | `qa-verifier` | pending review |
-| TENANT-R004.S1 | inspection | `infra/terraform.tf` | `qa-verifier` | pending review |
+## Map each criterion
 
-- Put the scenario ID in the test name (`it("TENANT-R002.S1 rejects invites from non-admins")`) or a tag comment (`// @spec TENANT-R002.S1`), so a search for the ID finds them.
-- For `test` and `check`, the CI check is the status check name that ran the test or check, as GitHub shows it on the PR.
-- For `review` and `inspection`, name the document or file and use `qa-verifier` as the CI check; for an `inspection` a CI lint or policy rule enforces, name that check instead. The verifier reads the document against the AC; it is met only if the text says what the AC asks, completely and without contradicting the spec or other documents.
-- An AC with no proof is `unmapped`. Say so in the table; don't hide it.
-- Status is a real CI result on the head SHA, or `pending CI` until one exists. Never mark a row `pass` from a local run alone.
+The PR description maps every acceptance criterion in scope, under F4 of its Final verification section. In a pipeline build, code writes the table from `publish_build`. In a PR you open by hand, write it yourself:
 
-The pr-verify verdict line records the same mapping: each `mapped` entry carries `"proof":"test|check|review|inspection"`, and a missing `proof` means `test`.
+| AC | Proof | Test, check or document | CI check |
+| --- | --- | --- | --- |
+| TENANT-R002.S1 | test | `TENANT-R002.S1 rejects invites from non-admins` (test/tenants/invite.test.ts) | `test` |
+| TENANT-R003.S1 | review | `docs/runbook.md` | `pr-verify` |
+
+- For `test` and `check`, the CI check is the status check that runs it, by the name GitHub shows on the PR.
+- For `review` and `inspection`, name the document or file. The CI check is `pr-verify`, which reads it against the AC, or for an `inspection` the lint or policy check that enforces it.
+- An AC with no proof is `unmapped`. Say so; don't hide it.
 
 ## Data rule
 

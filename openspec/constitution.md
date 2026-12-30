@@ -2,9 +2,9 @@
 
 > **DRAFT** - not yet ratified. The platform team owns this file. Changes land through a pull request to `appvia/agentic-delivery` and reach product repos through repo-sync.
 
-**Version**: 0.13.0-draft | **Ratified**: pending | **Last amended**: 2026-12-24
+**Version**: 0.13.1-draft | **Ratified**: pending | **Last amended**: 2026-12-29
 
-This constitution sets the non-negotiables for every Requirement, spec, plan and Story delivered through the spec-driven pipeline. Agents and humans read it before writing a brief, spec, design or Story. A design that breaks a rule here must list the exception, with its fallback, in the change's `design.md`. The G3 approver's `gate:design-approved` on the merged design is the explicit, recorded sign-off for every exception listed there, and only for those; no further approval is needed to build with them.
+This constitution sets the non-negotiables for every Requirement, spec, plan and Story delivered through the spec-driven pipeline. Agents and humans read it before writing a brief, spec, design or Story. A design that breaks a rule here must list the exception, with its fallback, in the change's `design.md`. The G3 approval, the reviewed merge of the `[design]` PR, is the explicit, recorded sign-off for every exception listed there, and only for those; no further approval is needed to build with them.
 
 ## Core principles
 
