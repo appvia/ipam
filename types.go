@@ -109,7 +109,8 @@ type Allocation struct {
 	CIDR        netip.Prefix
 	Description string
 	Labels      map[string]string
-	CreatedAt   time.Time
+	// CreatedAt is when the allocation was first stored, in UTC. Replaying its ID keeps it.
+	CreatedAt time.Time
 }
 
 type poolDocument struct {
